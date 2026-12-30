@@ -64,6 +64,61 @@ section{scroll-margin-top:76px}
 .section-head p{color:var(--muted);font-size:.9rem;margin-top:6px}
 .panel{background:var(--glass);border:1px solid var(--line);border-radius:18px;box-shadow:var(--shadow-sm);backdrop-filter:blur(10px)}
 .play-section{padding-top:10px}
+/* ---- setup / configuration UI (static preview) ---- */
+.setup{padding-top:54px}
+.setup-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px;align-items:start}
+.pcfg{padding:18px;border-radius:18px;background:var(--glass);border:1px solid var(--line);box-shadow:var(--shadow-sm);position:relative;overflow:hidden}
+.pcfg::before{content:"";position:absolute;inset:0 0 auto 0;height:4px;background:linear-gradient(90deg,var(--brass),transparent 70%)}
+.pcfg.dark-side::before{background:linear-gradient(90deg,var(--forest2),transparent 70%)}
+.pcfg-head{display:flex;align-items:center;gap:11px;margin-bottom:14px;flex-wrap:wrap}
+.pcfg-head h3{font-size:1.15rem;color:var(--forest3)}
+.pcfg-head .sub{font-size:.72rem;color:var(--muted)}
+.seg{display:inline-flex;padding:3px;border-radius:11px;background:var(--surface2);border:1px solid var(--line);gap:2px;margin-left:auto}
+.seg-btn{border:0;background:transparent;padding:6px 11px;border-radius:8px;font-size:.78rem;font-weight:600;color:var(--muted)}
+.seg-btn.active{background:var(--surface);color:var(--forest3);box-shadow:var(--shadow-sm)}
+.fields{display:flex;flex-direction:column;gap:11px}
+.frow{display:flex;gap:10px;align-items:flex-end}
+.field{display:flex;flex-direction:column;gap:5px;min-width:0;flex:1 1 auto}
+.field>span{font-size:.74rem;font-weight:600;color:var(--ink2);letter-spacing:.02em;display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.field>span em{font-style:normal;font-weight:500;color:var(--muted);font-size:.69rem}
+.field input,.field select{width:100%;padding:9px 11px;border-radius:10px;border:1px solid var(--line2);background:#fffefb;min-height:38px;outline:none;transition:border-color .15s ease,box-shadow .15s ease;font-size:.86rem}
+.field input:focus,.field select:focus{border-color:var(--brass2);box-shadow:0 0 0 3px rgba(201,168,106,.22)}
+.field input::placeholder{color:#9aa39d}
+.field select{appearance:none;background-image:linear-gradient(45deg,transparent 50%,var(--muted) 50%),linear-gradient(135deg,var(--muted) 50%,transparent 50%);background-position:calc(100% - 15px) 50%,calc(100% - 10px) 50%;background-size:5px 5px,5px 5px;background-repeat:no-repeat;padding-right:28px}
+.adv{border-top:1px dashed var(--line);padding-top:10px;margin-top:2px}
+.adv summary{cursor:pointer;font-size:.77rem;font-weight:600;color:var(--muted);list-style:none}
+.adv summary::-webkit-details-marker{display:none}
+.adv summary::before{content:"＋ ";color:var(--brass2)}
+.adv[open] summary::before{content:"− "}
+.agrid{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin:11px 0 7px}
+.human-note{color:var(--ink2);font-size:.84rem;background:var(--surface2);border:1px dashed var(--line2);border-radius:12px;padding:13px 15px}
+.test-result{border-radius:11px;padding:9px 12px;font-size:.78rem;border:1px solid var(--line);background:var(--surface2);color:var(--ink2)}
+.test-result.ok{background:var(--successsoft);border-color:rgba(46,122,91,.3);color:#1e5c44}
+.test-result.fail{background:var(--dangersoft);border-color:rgba(176,71,47,.3);color:#8c3522}
+.options-panel{margin-top:16px;padding:18px;border-radius:18px;background:var(--glass);border:1px solid var(--line);box-shadow:var(--shadow-sm)}
+.opt-grid{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.opt-title{font-size:.72rem;letter-spacing:.1em;text-transform:uppercase;color:var(--muted);font-weight:700;margin-bottom:8px}
+.clock-modes{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.clock-mode{position:relative;display:flex;gap:8px;align-items:flex-start;padding:10px 10px 9px;border-radius:12px;border:1px solid var(--line);background:var(--surface);cursor:pointer;transition:border-color .15s,background .15s}
+.clock-mode:hover{border-color:var(--brass)}
+.clock-mode input{margin-top:2px;accent-color:var(--forest2)}
+.clock-mode strong{display:block;font-size:.82rem;color:var(--forest3)}
+.clock-mode span{display:block;font-size:.7rem;color:var(--brass2);font-weight:600}
+.clock-mode small{display:block;font-size:.68rem;color:var(--muted);line-height:1.3;margin-top:2px}
+.clock-mode:has(input:checked){border-color:var(--forest2);background:linear-gradient(160deg,#fffef9,#f1f5ee);box-shadow:inset 0 0 0 1px rgba(37,76,60,.3)}
+.clock-inputs{display:flex;flex-wrap:wrap;gap:10px;margin-top:10px}
+.clock-inputs .field{flex:0 1 170px}
+.clock-hint{font-size:.75rem;color:var(--muted);margin-top:8px;min-height:1.1em}
+.clock-hint.error{color:var(--danger);font-weight:600}
+.feat-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.feat{display:flex;align-items:center;gap:8px;padding:7px 10px;border-radius:10px;border:1px solid var(--line);background:var(--surface);font-size:.77rem;font-weight:600;color:var(--ink2);cursor:pointer}
+.feat:hover{border-color:var(--brass)}
+.feat input{accent-color:var(--forest2);width:15px;height:15px;flex:0 0 auto}
+.setup-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:14px}
+.saved-note{font-size:.74rem;color:var(--muted);margin-left:auto}
+.saved-note.ok{color:var(--success);font-weight:600}
+.mode-hint{font-size:.76rem;color:var(--muted);margin-top:6px}
+@media(max-width:860px){.setup-grid{grid-template-columns:1fr}.opt-grid{grid-template-columns:1fr}.agrid{grid-template-columns:1fr}.feat-grid{grid-template-columns:1fr}.clock-modes{grid-template-columns:1fr}}
 .game-layout{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:22px;align-items:start}
 .board-col{display:flex;flex-direction:column;gap:11px;max-width:720px;width:100%;margin:0 auto}
 .pstrip{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:9px 14px;border-radius:14px;border:1px solid var(--line);background:var(--glass);box-shadow:var(--shadow-sm);min-height:58px}
@@ -185,6 +240,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
     <div><h1>Chess Arena</h1><small>Agentic AI Chess Intelligence</small></div>
   </div>
   <nav class="topnav" aria-label="Main navigation">
+    <a href="#setup">Configure</a>
     <a href="#play">Play demo</a>
     <a href="#features">Features</a>
     <a href="#run">Run full app</a>
@@ -210,6 +266,198 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
     </div>
     <div class="notice" id="server-notice">
       <strong>Static preview.</strong> The board below is a real, rules-strict offline chess demo. To play against real AI models (AI vs AI or Human vs AI with clocks, undo and stats), run the local Python backend — <a href="#run">see instructions</a>.
+    </div>
+  </section>
+
+  <section id="setup" class="setup">
+    <div class="section-head">
+      <h2>Configure your AI arena</h2>
+      <p>Enter provider details, model ids or a Google Colab tunnel link, pick reasoning effort and selectable options. Settings are saved in this browser (API keys are never stored) — the full app uses the same fields when you run <span class="mono">python main.py</span>.</p>
+    </div>
+
+    <div class="setup-grid">
+      <!-- WHITE PLAYER -->
+      <div class="pcfg" id="setup-white" data-side="white">
+        <div class="pcfg-head">
+          <span class="token w">W</span>
+          <div><h3>White Player</h3><div class="sub">Moves first</div></div>
+          <div class="seg" role="group" aria-label="White player type">
+            <button type="button" class="seg-btn active" data-kind="ai">AI Model</button>
+            <button type="button" class="seg-btn" data-kind="human">Human</button>
+          </div>
+        </div>
+        <div class="ai-fields">
+          <div class="fields">
+            <div class="frow">
+              <label class="field"><span>Provider</span>
+                <select class="f-provider" aria-label="White provider">
+                  <option value="ollama">Ollama (local)</option>
+                  <option value="lmstudio">LM Studio (local)</option>
+                  <option value="colab">Google Colab / llama-server URL</option>
+                  <option value="tokenharbor">Token Harbor (API)</option>
+                  <option value="openrouter">OpenRouter (API)</option>
+                  <option value="custom">Custom OpenAI-compatible</option>
+                </select>
+              </label>
+              <label class="field"><span class="f-url-label">Base URL</span>
+                <input class="f-base" type="text" spellcheck="false" autocomplete="off" placeholder="https://…">
+              </label>
+            </div>
+            <label class="field"><span>API Key <em class="f-key-hint">optional — kept in memory only</em></span>
+              <input class="f-key" type="password" autocomplete="off" placeholder="Paste API key (not saved in this browser)">
+            </label>
+            <div class="frow">
+              <label class="field"><span>Model <em class="f-model-hint"></em></span>
+                <input class="f-model" list="white-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id">
+                <datalist id="white-model-list"></datalist>
+              </label>
+              <button type="button" class="btn btn-ghost btn-sm f-test" style="margin-bottom:1px">Test connection</button>
+            </div>
+            <label class="field"><span>Reasoning effort <em>selectable levels depend on provider</em></span>
+              <select class="f-effort" aria-label="White reasoning effort"></select>
+            </label>
+            <div class="test-result" hidden></div>
+            <details class="adv">
+              <summary>Advanced options — generation settings &amp; manual reasoning override</summary>
+              <div class="agrid">
+                <label class="field"><span>Temperature</span><input class="f-temp" type="number" step="0.1" min="0" max="2" placeholder="provider default"></label>
+                <label class="field"><span>Max tokens</span><input class="f-maxtok" type="number" step="1" min="1" placeholder="provider default"></label>
+                <label class="field"><span>Manual reasoning levels</span><input class="f-manual" type="text" placeholder="e.g. low, medium, high"></label>
+                <label class="field"><span>Manual parameter</span>
+                  <select class="f-manual-param">
+                    <option value="">(auto)</option>
+                    <option value="reasoning_effort">reasoning_effort</option>
+                    <option value="reasoning">reasoning (OpenRouter style)</option>
+                    <option value="llama_cpp">llama_cpp (llama-server)</option>
+                  </select>
+                </label>
+              </div>
+              <p class="hint small">Manual levels are used only when the provider exposes no reasoning metadata, and are labelled as manual (not detected).</p>
+            </details>
+          </div>
+        </div>
+        <div class="human-fields" hidden>
+          <p class="human-note">You will play White directly on the board. In Human vs AI games you can undo your own moves as many times as you like.</p>
+        </div>
+      </div>
+
+      <!-- BLACK PLAYER -->
+      <div class="pcfg dark-side" id="setup-black" data-side="black">
+        <div class="pcfg-head">
+          <span class="token b">B</span>
+          <div><h3>Black Player</h3><div class="sub">Moves second</div></div>
+          <div class="seg" role="group" aria-label="Black player type">
+            <button type="button" class="seg-btn active" data-kind="ai">AI Model</button>
+            <button type="button" class="seg-btn" data-kind="human">Human</button>
+          </div>
+        </div>
+        <div class="ai-fields">
+          <div class="fields">
+            <div class="frow">
+              <label class="field"><span>Provider</span>
+                <select class="f-provider" aria-label="Black provider">
+                  <option value="ollama">Ollama (local)</option>
+                  <option value="lmstudio">LM Studio (local)</option>
+                  <option value="colab">Google Colab / llama-server URL</option>
+                  <option value="tokenharbor">Token Harbor (API)</option>
+                  <option value="openrouter">OpenRouter (API)</option>
+                  <option value="custom">Custom OpenAI-compatible</option>
+                </select>
+              </label>
+              <label class="field"><span class="f-url-label">Base URL</span>
+                <input class="f-base" type="text" spellcheck="false" autocomplete="off" placeholder="https://…">
+              </label>
+            </div>
+            <label class="field"><span>API Key <em class="f-key-hint">optional — kept in memory only</em></span>
+              <input class="f-key" type="password" autocomplete="off" placeholder="Paste API key (not saved in this browser)">
+            </label>
+            <div class="frow">
+              <label class="field"><span>Model <em class="f-model-hint"></em></span>
+                <input class="f-model" list="black-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id">
+                <datalist id="black-model-list"></datalist>
+              </label>
+              <button type="button" class="btn btn-ghost btn-sm f-test" style="margin-bottom:1px">Test connection</button>
+            </div>
+            <label class="field"><span>Reasoning effort <em>selectable levels depend on provider</em></span>
+              <select class="f-effort" aria-label="Black reasoning effort"></select>
+            </label>
+            <div class="test-result" hidden></div>
+            <details class="adv">
+              <summary>Advanced options — generation settings &amp; manual reasoning override</summary>
+              <div class="agrid">
+                <label class="field"><span>Temperature</span><input class="f-temp" type="number" step="0.1" min="0" max="2" placeholder="provider default"></label>
+                <label class="field"><span>Max tokens</span><input class="f-maxtok" type="number" step="1" min="1" placeholder="provider default"></label>
+                <label class="field"><span>Manual reasoning levels</span><input class="f-manual" type="text" placeholder="e.g. low, medium, high"></label>
+                <label class="field"><span>Manual parameter</span>
+                  <select class="f-manual-param">
+                    <option value="">(auto)</option>
+                    <option value="reasoning_effort">reasoning_effort</option>
+                    <option value="reasoning">reasoning (OpenRouter style)</option>
+                    <option value="llama_cpp">llama_cpp (llama-server)</option>
+                  </select>
+                </label>
+              </div>
+              <p class="hint small">Manual levels are used only when the provider exposes no reasoning metadata, and are labelled as manual (not detected).</p>
+            </details>
+          </div>
+        </div>
+        <div class="human-fields" hidden>
+          <p class="human-note">You will play Black directly on the board. In Human vs AI games you can undo your own moves as many times as you like.</p>
+        </div>
+      </div>
+    </div>
+
+    <div class="options-panel">
+      <div class="opt-grid">
+        <div>
+          <div class="opt-title">Match options &amp; time control</div>
+          <div class="fields" style="margin-bottom:10px">
+            <label class="field"><span>Game mode</span>
+              <select id="game-mode-select">
+                <option value="ai_vs_ai">AI vs AI — both players are models</option>
+                <option value="human_white">Human vs AI — you play White</option>
+                <option value="human_black">Human vs AI — you play Black</option>
+                <option value="invalid" hidden>Human vs Human (not supported)</option>
+              </select>
+            </label>
+            <div class="mode-hint" id="setup-mode-hint"></div>
+          </div>
+          <div class="clock-modes" id="setup-clock-modes" role="radiogroup" aria-label="Time control mode">
+            <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="1" checked><div><strong>Unlimited</strong><span>Total ∞ · Move ∞</span><small>No deadlines; stall detection only.</small></div></label>
+            <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="2"><div><strong>Move clock</strong><span>Total ∞ · Move limited</span><small>Timeout loses on time.</small></div></label>
+            <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="3"><div><strong>Match clock</strong><span>Total limited · Move ∞</span><small>Most captured pieces wins at time.</small></div></label>
+            <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="4"><div><strong>Full timer</strong><span>Total + Move limited</span><small>Move limit ≤ ¼ of total time.</small></div></label>
+          </div>
+          <div class="clock-inputs">
+            <div class="field" id="setup-total-field" hidden><span>Total match time</span>
+              <div class="input-unit" style="display:flex;gap:6px"><input id="setup-total-value" type="number" min="1" step="1" value="30"><select id="setup-total-unit"><option value="60">minutes</option><option value="3600">hours</option></select></div>
+            </div>
+            <div class="field" id="setup-move-field" hidden><span>Per-move time</span>
+              <div class="input-unit" style="display:flex;gap:6px"><input id="setup-move-value" type="number" min="1" step="1" value="60"><select id="setup-move-unit"><option value="1">seconds</option><option value="60">minutes</option></select></div>
+            </div>
+          </div>
+          <div class="clock-hint" id="setup-clock-hint"></div>
+        </div>
+        <div>
+          <div class="opt-title">Selectable features &amp; options</div>
+          <div class="feat-grid" id="feature-grid">
+            <label class="feat"><input type="checkbox" data-feature="comments" checked><span>Show model comments</span></label>
+            <label class="feat"><input type="checkbox" data-feature="feed" checked><span>Live event feed</span></label>
+            <label class="feat"><input type="checkbox" data-feature="stats" checked><span>Evaluation statistics</span></label>
+            <label class="feat"><input type="checkbox" data-feature="stream" checked><span>Stream model responses</span></label>
+            <label class="feat"><input type="checkbox" data-feature="stall" checked><span>Stall detection</span></label>
+            <label class="feat"><input type="checkbox" data-feature="undo" checked><span>Human undo (Human vs AI)</span></label>
+            <label class="feat"><input type="checkbox" data-feature="retry" checked><span>Auto-retry rejected moves</span></label>
+            <label class="feat"><input type="checkbox" data-feature="confirm" checked><span>Confirm destructive actions</span></label>
+          </div>
+          <div class="setup-actions">
+            <button class="btn btn-primary btn-sm" id="btn-save-config" type="button">Save configuration</button>
+            <button class="btn btn-ghost btn-sm" id="btn-copy-config" type="button">Copy config JSON</button>
+            <button class="btn btn-ghost btn-sm" id="btn-reset-config" type="button">Reset</button>
+            <span class="saved-note" id="config-status">Saved locally in this browser (no API keys stored).</span>
+          </div>
+        </div>
+      </div>
     </div>
   </section>
 
@@ -779,6 +1027,373 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   };
   let squareEls = new Map();
   let boardBuiltFor = '';
+  let backendDetected = false;
+
+  /* ---------------- static setup / configuration UI ---------------- */
+  const STORAGE_KEY = 'chessArenaStaticConfigV1';
+  const PROVIDER_META = {
+    ollama: { base: 'http://localhost:11434', urlLabel: 'Server URL', urlPlaceholder: 'http://localhost:11434', modelPlaceholder: 'e.g. qwen3:8b', levels: ['off', 'low', 'medium', 'high'], models: ['qwen3:8b', 'llama3:8b', 'gemma3:4b', 'deepseek-r1:8b'], keyHint: 'optional for local Ollama' },
+    lmstudio: { base: 'http://localhost:1234/v1', urlLabel: 'Server URL', urlPlaceholder: 'http://localhost:1234/v1', modelPlaceholder: 'e.g. openai/gpt-oss-20b', levels: ['low', 'medium', 'high'], models: ['openai/gpt-oss-20b', 'qwen/qwen3-8b'], keyHint: 'optional for local LM Studio' },
+    colab: { base: '', urlLabel: 'Google Colab tunnel URL', urlPlaceholder: 'https://your-tunnel.trycloudflare.com', modelPlaceholder: 'Auto-detect from tunnel (optional)', levels: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], models: [], keyHint: 'optional — only if tunnel requires one' },
+    tokenharbor: { base: 'https://tokenharbor.ai/v1', urlLabel: 'Base URL', urlPlaceholder: 'https://tokenharbor.ai/v1', modelPlaceholder: 'e.g. deepseek-v4.1-flash:free', levels: ['low', 'medium', 'high', 'xhigh'], models: ['deepseek-v4.1-flash:free', 'claude-opus-5.5', 'claude-opus-5'], keyHint: 'required for Token Harbor' },
+    openrouter: { base: 'https://openrouter.ai/api/v1', urlLabel: 'Base URL', urlPlaceholder: 'https://openrouter.ai/api/v1', modelPlaceholder: 'e.g. openai/gpt-oss-120b:free', levels: ['low', 'medium', 'high'], models: ['openai/gpt-oss-120b:free', 'deepseek/deepseek-chat'], keyHint: 'required for OpenRouter' },
+    custom: { base: '', urlLabel: 'Base URL', urlPlaceholder: 'https://your-endpoint/v1', modelPlaceholder: 'model id', levels: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], models: [], keyHint: 'optional — depends on endpoint' }
+  };
+  const EFFORT_LABELS = { auto: 'Auto (provider default)', off: 'Off (disable thinking)', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max' };
+  const FEATURE_KEYS = ['comments', 'feed', 'stats', 'stream', 'stall', 'undo', 'retry', 'confirm'];
+  function defaultSetupState() {
+    return {
+      white: { kind: 'ai', provider: 'tokenharbor', base_url: 'https://tokenharbor.ai/v1', model: '', reasoning_effort: 'auto', temperature: '', max_tokens: '', manual_levels: '', manual_param: '' },
+      black: { kind: 'ai', provider: 'colab', base_url: '', model: '', reasoning_effort: 'auto', temperature: '', max_tokens: '', manual_levels: '', manual_param: '' },
+      clock: { mode: 1, totalValue: 30, totalUnit: 60, moveValue: 60, moveUnit: 1 },
+      features: { comments: true, feed: true, stats: true, stream: true, stall: true, undo: true, retry: true, confirm: true }
+    };
+  }
+  const setupState = defaultSetupState();
+  let setupElsMap = null;
+
+  function setupEls(side) {
+    const root = $('setup-' + side);
+    return {
+      root,
+      segBtns: [...root.querySelectorAll('.seg-btn')],
+      ai: root.querySelector('.ai-fields'),
+      human: root.querySelector('.human-fields'),
+      provider: root.querySelector('.f-provider'),
+      urlLabel: root.querySelector('.f-url-label'),
+      base: root.querySelector('.f-base'),
+      key: root.querySelector('.f-key'),
+      keyHint: root.querySelector('.f-key-hint'),
+      model: root.querySelector('.f-model'),
+      modelList: $(side + '-model-list'),
+      modelHint: root.querySelector('.f-model-hint'),
+      effort: root.querySelector('.f-effort'),
+      test: root.querySelector('.f-test'),
+      result: root.querySelector('.test-result'),
+      temp: root.querySelector('.f-temp'),
+      maxtok: root.querySelector('.f-maxtok'),
+      manual: root.querySelector('.f-manual'),
+      manualParam: root.querySelector('.f-manual-param')
+    };
+  }
+  function fillSetupEffort(side) {
+    const e = setupElsMap[side], st = setupState[side];
+    const meta = PROVIDER_META[st.provider] || PROVIDER_META.custom;
+    const prev = st.reasoning_effort || 'auto';
+    e.effort.innerHTML = '';
+    const opts = ['auto'].concat(meta.levels);
+    for (const lv of opts) {
+      const o = document.createElement('option');
+      o.value = lv;
+      o.textContent = EFFORT_LABELS[lv] || lv;
+      e.effort.appendChild(o);
+    }
+    e.effort.value = opts.includes(prev) ? prev : 'auto';
+    st.reasoning_effort = e.effort.value;
+  }
+  function fillSetupModels(side) {
+    const e = setupElsMap[side];
+    const meta = PROVIDER_META[setupState[side].provider] || PROVIDER_META.custom;
+    e.modelList.innerHTML = '';
+    for (const m of meta.models || []) {
+      const o = document.createElement('option');
+      o.value = m;
+      o.label = m;
+      e.modelList.appendChild(o);
+    }
+  }
+  function applySetupProvider(side, resetBase) {
+    const e = setupElsMap[side], st = setupState[side];
+    const meta = PROVIDER_META[st.provider] || PROVIDER_META.custom;
+    if (resetBase) {
+      st.base_url = meta.base || '';
+      e.base.value = st.base_url;
+    }
+    e.urlLabel.textContent = meta.urlLabel;
+    e.base.placeholder = meta.urlPlaceholder || 'https://…';
+    e.model.placeholder = meta.modelPlaceholder;
+    e.modelHint.textContent = st.provider === 'colab' ? 'auto-detected from tunnel /props' : 'type or pick a suggestion';
+    e.keyHint.textContent = meta.keyHint;
+    fillSetupEffort(side);
+    fillSetupModels(side);
+    e.result.hidden = true;
+  }
+  function setSetupKind(side, kind) {
+    setupState[side].kind = kind;
+    const e = setupElsMap[side];
+    e.segBtns.forEach(b => b.classList.toggle('active', b.dataset.kind === kind));
+    e.ai.hidden = kind !== 'ai';
+    e.human.hidden = kind !== 'human';
+    syncGameMode();
+    saveSetup();
+  }
+  function syncGameMode() {
+    const sel = $('game-mode-select');
+    if (!sel) return;
+    const w = setupState.white.kind, b = setupState.black.kind;
+    let mode = 'ai_vs_ai';
+    if (w === 'human' && b === 'human') mode = 'invalid';
+    else if (w === 'human') mode = 'human_white';
+    else if (b === 'human') mode = 'human_black';
+    sel.value = mode;
+    const hint = $('setup-mode-hint');
+    if (!hint) return;
+    if (mode === 'invalid') {
+      hint.textContent = 'Human vs Human is not supported — choose at least one AI player.';
+      hint.style.color = 'var(--danger)';
+    } else if (mode === 'ai_vs_ai') {
+      hint.textContent = 'AI vs AI — both sides are configured independently; undo is not available.';
+      hint.style.color = '';
+    } else {
+      hint.textContent = 'Human vs AI — you play ' + (mode === 'human_white' ? 'White' : 'Black') + '; human undo is available for your moves.';
+      hint.style.color = '';
+    }
+  }
+  function applyGameModeSelection() {
+    const v = $('game-mode-select').value;
+    if (v === 'ai_vs_ai') { setSetupKind('white', 'ai'); setSetupKind('black', 'ai'); }
+    else if (v === 'human_white') { setSetupKind('white', 'human'); setSetupKind('black', 'ai'); }
+    else if (v === 'human_black') { setSetupKind('white', 'ai'); setSetupKind('black', 'human'); }
+  }
+  function fmtSetupSec(sec) {
+    if (sec === null || sec === undefined) return '∞';
+    const t = Math.max(0, Number(sec));
+    if (t < 60) return Math.round(t) + 's';
+    const r = Math.round(t);
+    const h = Math.floor(r / 3600), m = Math.floor((r % 3600) / 60), s = r % 60;
+    if (h) return h + 'h ' + String(m).padStart(2, '0') + 'm';
+    if (!s) return m + 'm';
+    return m + 'm ' + String(s).padStart(2, '0') + 's';
+  }
+  function readSetupClock() {
+    const c = setupState.clock;
+    const radios = [...document.querySelectorAll('input[name="setup-clock-mode"]')];
+    const checked = radios.find(r => r.checked);
+    const mode = checked ? Number(checked.value) : 1;
+    c.mode = mode;
+    const tv = Number($('setup-total-value').value), tu = Number($('setup-total-unit').value);
+    const mv = Number($('setup-move-value').value), mu = Number($('setup-move-unit').value);
+    const total = (mode === 3 || mode === 4) ? tv * tu : null;
+    const move = (mode === 2 || mode === 4) ? mv * mu : null;
+    $('setup-total-field').hidden = !(mode === 3 || mode === 4);
+    $('setup-move-field').hidden = !(mode === 2 || mode === 4);
+    let valid = true, message = '';
+    if ((mode === 3 || mode === 4) && (!Number.isFinite(total) || total <= 0)) { valid = false; message = 'Enter a positive total match time.'; }
+    else if ((mode === 2 || mode === 4) && (!Number.isFinite(move) || move <= 0)) { valid = false; message = 'Enter a positive per-move time.'; }
+    else if (mode === 4 && move > total / 4 + 1e-9) {
+      valid = false;
+      message = 'Move time (' + fmtSetupSec(move) + ') cannot exceed ¼ of total time (' + fmtSetupSec(total) + '). Max move time is ' + fmtSetupSec(total / 4) + '.';
+    }
+    if (valid) {
+      if (mode === 1) message = 'No deadlines. Stall detection surfaces slow requests without forfeiting.';
+      else if (mode === 2) message = 'Each move gets ' + fmtSetupSec(move) + ' with dynamic warnings; timeout loses on time.';
+      else if (mode === 3) message = 'Match ends after ' + fmtSetupSec(total) + '; most captured pieces wins (tie = draw).';
+      else message = 'Total ' + fmtSetupSec(total) + ' · move ' + fmtSetupSec(move) + ' · max move time ' + fmtSetupSec(total / 4) + '.';
+    }
+    const hint = $('setup-clock-hint');
+    if (hint) { hint.textContent = message; hint.className = 'clock-hint' + (valid ? '' : ' error'); }
+    c.totalValue = tv; c.totalUnit = tu; c.moveValue = mv; c.moveUnit = mu;
+    return { mode, total_limit: total, move_limit: move, valid, message };
+  }
+  function serializeSetup() {
+    const clock = readSetupClock();
+    const player = side => {
+      const p = setupState[side];
+      return {
+        kind: p.kind,
+        provider: p.provider,
+        base_url: p.base_url,
+        model: p.model,
+        reasoning_effort: p.reasoning_effort,
+        temperature: p.temperature === '' ? null : Number(p.temperature),
+        max_tokens: p.max_tokens === '' ? null : Number(p.max_tokens),
+        manual_reasoning_levels: p.manual_levels ? p.manual_levels.split(',').map(s => s.trim()).filter(Boolean) : null,
+        manual_reasoning_parameter: p.manual_param || null
+      };
+    };
+    const w = setupState.white.kind, b = setupState.black.kind;
+    const gameMode = w === 'human' ? (b === 'human' ? 'human_vs_human' : 'human_white') : (b === 'human' ? 'human_black' : 'ai_vs_ai');
+    return {
+      game_mode: gameMode,
+      white: player('white'),
+      black: player('black'),
+      clock: { mode: clock.mode, total_limit: clock.total_limit, move_limit: clock.move_limit, valid: clock.valid },
+      features: Object.assign({}, setupState.features)
+    };
+  }
+  function saveSetup() {
+    try {
+      const data = serializeSetup();
+      localStorage.setItem(STORAGE_KEY, JSON.stringify({
+        white: data.white,
+        black: data.black,
+        clock: { mode: setupState.clock.mode, totalValue: setupState.clock.totalValue, totalUnit: setupState.clock.totalUnit, moveValue: setupState.clock.moveValue, moveUnit: setupState.clock.moveUnit },
+        features: data.features
+      }));
+    } catch (e) { /* storage unavailable (private mode / file://) — keep in memory */ }
+    const note = $('config-status');
+    if (note) { note.textContent = 'Saved locally in this browser (no API keys stored).'; note.className = 'saved-note ok'; }
+  }
+  function loadSetup() {
+    try {
+      const raw = localStorage.getItem(STORAGE_KEY);
+      if (!raw) return;
+      const data = JSON.parse(raw);
+      for (const side of ['white', 'black']) {
+        const p = data[side];
+        if (!p || typeof p !== 'object') continue;
+        const st = setupState[side];
+        if (p.kind === 'human' || p.kind === 'ai') st.kind = p.kind;
+        if (p.provider && PROVIDER_META[p.provider]) st.provider = p.provider;
+        if (typeof p.base_url === 'string') st.base_url = p.base_url;
+        if (typeof p.model === 'string') st.model = p.model;
+        if (typeof p.reasoning_effort === 'string') st.reasoning_effort = p.reasoning_effort;
+        if (p.temperature !== undefined && p.temperature !== null) st.temperature = String(p.temperature);
+        if (p.max_tokens !== undefined && p.max_tokens !== null) st.max_tokens = String(p.max_tokens);
+        if (Array.isArray(p.manual_reasoning_levels)) st.manual_levels = p.manual_reasoning_levels.join(', ');
+        if (typeof p.manual_reasoning_parameter === 'string') st.manual_param = p.manual_reasoning_parameter;
+      }
+      if (data.clock && typeof data.clock === 'object') {
+        const c = data.clock;
+        if ([1, 2, 3, 4].includes(Number(c.mode))) setupState.clock.mode = Number(c.mode);
+        if (Number.isFinite(Number(c.totalValue))) setupState.clock.totalValue = Number(c.totalValue);
+        if (Number.isFinite(Number(c.totalUnit))) setupState.clock.totalUnit = Number(c.totalUnit);
+        if (Number.isFinite(Number(c.moveValue))) setupState.clock.moveValue = Number(c.moveValue);
+        if (Number.isFinite(Number(c.moveUnit))) setupState.clock.moveUnit = Number(c.moveUnit);
+      }
+      if (data.features && typeof data.features === 'object') {
+        for (const k of FEATURE_KEYS) if (typeof data.features[k] === 'boolean') setupState.features[k] = data.features[k];
+      }
+    } catch (e) { /* corrupt/unavailable storage — keep defaults */ }
+  }
+  function renderSetup() {
+    for (const side of ['white', 'black']) {
+      const e = setupElsMap[side], st = setupState[side];
+      const meta = PROVIDER_META[st.provider] || PROVIDER_META.custom;
+      e.provider.value = st.provider;
+      e.urlLabel.textContent = meta.urlLabel;
+      e.base.placeholder = meta.urlPlaceholder || 'https://…';
+      e.base.value = st.base_url || '';
+      e.model.value = st.model || '';
+      e.model.placeholder = meta.modelPlaceholder;
+      e.modelHint.textContent = st.provider === 'colab' ? 'auto-detected from tunnel /props' : 'type or pick a suggestion';
+      e.keyHint.textContent = meta.keyHint;
+      e.temp.value = st.temperature;
+      e.maxtok.value = st.max_tokens;
+      e.manual.value = st.manual_levels;
+      e.manualParam.value = st.manual_param || '';
+      fillSetupEffort(side);
+      e.effort.value = st.reasoning_effort;
+      if (!e.effort.value) { e.effort.value = 'auto'; st.reasoning_effort = 'auto'; }
+      fillSetupModels(side);
+      e.segBtns.forEach(b => b.classList.toggle('active', b.dataset.kind === st.kind));
+      e.ai.hidden = st.kind !== 'ai';
+      e.human.hidden = st.kind !== 'human';
+    }
+    const c = setupState.clock;
+    document.querySelectorAll('input[name="setup-clock-mode"]').forEach(r => { r.checked = Number(r.value) === c.mode; });
+    $('setup-total-value').value = c.totalValue;
+    $('setup-total-unit').value = String(c.totalUnit);
+    $('setup-move-value').value = c.moveValue;
+    $('setup-move-unit').value = String(c.moveUnit);
+    for (const k of FEATURE_KEYS) {
+      const cb = document.querySelector('input[data-feature="' + k + '"]');
+      if (cb) cb.checked = !!setupState.features[k];
+    }
+    syncGameMode();
+    readSetupClock();
+  }
+  function resetSetupDefaults() {
+    const d = defaultSetupState();
+    for (const side of ['white', 'black']) {
+      Object.assign(setupState[side], d[side]);
+      const e = setupElsMap[side];
+      e.base.value = '';
+      e.model.value = '';
+      e.key.value = '';
+      e.temp.value = '';
+      e.maxtok.value = '';
+      e.manual.value = '';
+      e.manualParam.value = '';
+      e.result.hidden = true;
+    }
+    Object.assign(setupState.clock, d.clock);
+    Object.assign(setupState.features, d.features);
+    renderSetup();
+    saveSetup();
+  }
+  function testSetupConnection(side) {
+    const e = setupElsMap[side], st = setupState[side];
+    if (st.kind !== 'ai') return;
+    const payload = {
+      provider: st.provider,
+      base_url: st.base_url,
+      api_key: e.key.value.trim(),
+      model: st.model,
+      reasoning_effort: st.reasoning_effort || 'auto'
+    };
+    if (st.temperature !== '') payload.temperature = Number(st.temperature);
+    if (st.max_tokens !== '') payload.max_tokens = Number(st.max_tokens);
+    if (st.manual_levels) {
+      payload.manual_reasoning_levels = st.manual_levels;
+      if (st.manual_param) payload.manual_reasoning_parameter = st.manual_param;
+    }
+    e.result.hidden = false;
+    e.result.className = 'test-result';
+    if (!backendDetected) {
+      e.result.textContent = 'Static preview — live connection tests need the local Python backend. Run "python main.py" and use the full app setup (or serve this page from that origin). Your settings are saved in this browser.';
+      return;
+    }
+    e.result.textContent = 'Checking…';
+    fetch('/api/providers/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
+      .then(r => r.json())
+      .then(data => {
+        const ok = !!data.ok;
+        e.result.className = 'test-result ' + (ok ? 'ok' : 'fail');
+        let msg = (ok ? '✓ ' : '✕ ') + (data.message || data.error || 'No response');
+        if (data.latency_ms !== null && data.latency_ms !== undefined) msg += ' · ' + Math.round(data.latency_ms) + ' ms';
+        e.result.textContent = msg;
+      })
+      .catch(err => { e.result.className = 'test-result fail'; e.result.textContent = '✕ ' + err.message; });
+  }
+  function bindPlayerPanel(side) {
+    const e = setupElsMap[side], st = setupState[side];
+    e.segBtns.forEach(btn => btn.addEventListener('click', () => setSetupKind(side, btn.dataset.kind)));
+    e.provider.addEventListener('change', () => {
+      st.provider = e.provider.value;
+      st.model = '';
+      e.model.value = '';
+      st.reasoning_effort = 'auto';
+      applySetupProvider(side, true);
+      saveSetup();
+    });
+    e.base.addEventListener('input', () => { st.base_url = e.base.value.trim(); saveSetup(); });
+    e.key.addEventListener('input', () => { /* API key intentionally never persisted */ });
+    e.model.addEventListener('input', () => { st.model = e.model.value.trim(); saveSetup(); });
+    e.effort.addEventListener('change', () => { st.reasoning_effort = e.effort.value; saveSetup(); });
+    e.temp.addEventListener('input', () => { st.temperature = e.temp.value; saveSetup(); });
+    e.maxtok.addEventListener('input', () => { st.max_tokens = e.maxtok.value; saveSetup(); });
+    e.manual.addEventListener('input', () => { st.manual_levels = e.manual.value; saveSetup(); });
+    e.manualParam.addEventListener('change', () => { st.manual_param = e.manualParam.value; saveSetup(); });
+    e.test.addEventListener('click', () => testSetupConnection(side));
+  }
+  function initSetupUI() {
+    setupElsMap = { white: setupEls('white'), black: setupEls('black') };
+    loadSetup();
+    for (const side of ['white', 'black']) bindPlayerPanel(side);
+    document.querySelectorAll('input[name="setup-clock-mode"]').forEach(r => r.addEventListener('change', () => { readSetupClock(); saveSetup(); }));
+    ['setup-total-value', 'setup-move-value'].forEach(id => $(id).addEventListener('input', () => { readSetupClock(); saveSetup(); }));
+    ['setup-total-unit', 'setup-move-unit'].forEach(id => $(id).addEventListener('change', () => { readSetupClock(); saveSetup(); }));
+    $('game-mode-select').addEventListener('change', applyGameModeSelection);
+    document.querySelectorAll('#feature-grid input[data-feature]').forEach(cb => cb.addEventListener('change', () => {
+      setupState.features[cb.dataset.feature] = cb.checked;
+      saveSetup();
+    }));
+    $('btn-save-config').addEventListener('click', () => { saveSetup(); toast('Configuration saved in this browser (API keys not stored).', 'ok'); });
+    $('btn-copy-config').addEventListener('click', () => copyText(JSON.stringify(serializeSetup(), null, 2), 'Configuration JSON copied.'));
+    $('btn-reset-config').addEventListener('click', () => { try { localStorage.removeItem(STORAGE_KEY); } catch (e) {} resetSetupDefaults(); toast('Configuration reset to defaults.', 'ok'); });
+    renderSetup();
+  }
 
   function resetGame() {
     if (game.botTimer) { clearTimeout(game.botTimer); game.botTimer = null; }
@@ -1195,6 +1810,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         .then(data => {
           if (timer) clearTimeout(timer);
           if (data && data.ok && data.name === 'Chess Arena') {
+            backendDetected = true;
             const n = $('server-notice');
             n.className = 'notice ok';
             n.innerHTML = '<strong>Local Chess Arena backend detected.</strong> This server is running the full app — <a href="/">open the full AI arena</a> to play against real models.';
@@ -1204,6 +1820,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     }
   }
 
+  initSetupUI();
   resetGame();
   bind();
 })();
