@@ -1158,6 +1158,16 @@ async function applyClockSettings() {
 function showResultModal(result) {
   const body = $("result-modal-body");
   body.innerHTML = "";
+  const humanSide = state && state.human_side;
+  let endKind = "draw";
+  if (result.winner) {
+    endKind = humanSide ? (result.winner === humanSide ? "win" : "loss") : "win";
+  }
+  body.className = "result-modal-body " + endKind;
+  const emblem = document.createElement("div");
+  emblem.className = "result-emblem";
+  emblem.textContent = endKind === "win" ? "♛" : endKind === "loss" ? "♚" : "½";
+  body.appendChild(emblem);
   const title = document.createElement("div");
   title.className = "result-title";
   title.textContent = result.result_text;

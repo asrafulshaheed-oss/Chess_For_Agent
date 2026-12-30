@@ -2,12 +2,20 @@
 
 Mirrored on GitHub: [boss-defender/Chess_For_Agent](https://github.com/boss-defender/Chess_For_Agent) · [asrafulshaheed-oss/Chess_For_Agent](https://github.com/asrafulshaheed-oss/Chess_For_Agent)
 
-**Static preview / GitHub Pages:** the repository root contains a self-contained `index.html` (identical to `../index.html` in the local project root) that opens with a double-click and hosts on GitHub Pages:
+**Static single-file app / GitHub Pages:** the repository root contains a self-contained `index.html` (identical to `../index.html` in the local project root) that opens with a double-click and hosts on GitHub Pages:
 
 - https://boss-defender.github.io/Chess_For_Agent/
 - https://asrafulshaheed-oss.github.io/Chess_For_Agent/
 
-It is a single-file landing page plus a **rules-strict offline chess demo** (two-player hot-seat and a small built-in minimax bot, no server needed) and instructions for running the full AI arena. The real AI platform — LLM providers, clocks, dynamic rules, undo and statistics — still runs locally via `python main.py` as described below. The `Extra/` folder holds the original specification documents and board reference images.
+Clicking `index.html` is enough to run the arena — no Python process needed. It includes:
+
+- **Configuration UI** — White/Black provider select, Base URL, API key, model / Google Colab tunnel URL, reasoning effort (levels depend on provider), advanced generation settings + manual reasoning override, four selectable time-control modes with the ¼ rule, selectable feature toggles, and JSON config copy. Settings persist in the browser (API keys are never stored).
+- **Live AI matches from the browser** — direct browser-to-provider calls (Token Harbor and OpenRouter allow CORS; OpenAI-compatible/Colab endpoints work when CORS is permitted), AI vs AI and Human vs AI, clocks with dynamic warnings and mid-game clock changes, pause/resume, human-only undo, resign, retries, stats, live event feed, PGN copy, elapsed-time tracking in every mode, and a **Show thinking** button that streams the model's reasoning/visible output in real time.
+- **Win / loss / draw animations** — checkmate crown celebration with confetti, loss emblem/shake, draw pulse/ring animation over the board.
+- **Offline demo** — a rules-strict local board (two-player hot-seat and a small built-in minimax bot) with the same animations.
+- **Instructions** for running the Python FastAPI backend below.
+
+The Python backend (`python main.py`) remains available for the full server-side app and for local providers whose CORS policy blocks direct browser calls (e.g. Ollama: set `OLLAMA_ORIGINS=*` to allow the static page). The `Extra/` folder holds the original specification documents and board reference images.
 
 Chess Arena is a local-first web application for **AI-vs-AI** and **Human-vs-AI** chess that evaluates how well language models actually play chess. It is not a chessboard demo: every move is validated by a strict authoritative engine, every clock is server-owned, every rejected attempt is recorded, and AI models are treated as untrusted players that can only submit a move proposal.
 

@@ -604,6 +604,20 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .promo-piece.side-black svg { color: #1f4638; --piece-outline: #0c231b; }
 
 .result-modal-body { display: flex; flex-direction: column; gap: 12px; }
+/* end-of-game result animation */
+.result-emblem { font-size: 3rem; line-height: 1; text-align: center; font-family: var(--font-display); }
+.result-modal-body.win .result-emblem { color: var(--brass-strong); animation: resultCrown 1.1s ease infinite; }
+.result-modal-body.win .result-title { animation: resultPop 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+.result-modal-body.loss .result-emblem { color: var(--danger); animation: resultFall 1.2s ease both; }
+.result-modal-body.loss .result-title { animation: resultPop 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) both, resultShake 0.6s ease 0.55s 2; }
+.result-modal-body.draw .result-emblem { color: var(--forest-2); animation: resultPulse 1.6s ease-in-out infinite; }
+.result-modal-body.draw .result-title { animation: resultPop 0.55s cubic-bezier(0.2, 1.4, 0.4, 1) both; }
+@keyframes resultCrown { 0%, 100% { transform: translateY(0) rotate(-4deg); } 50% { transform: translateY(-10px) rotate(4deg); } }
+@keyframes resultFall { 0% { transform: translateY(-36px) rotate(-25deg); opacity: 0; } 60% { transform: translateY(6px) rotate(10deg); opacity: 1; } 80% { transform: translateY(-4px) rotate(-4deg); } 100% { transform: none; } }
+@keyframes resultPulse { 0%, 100% { transform: scale(1); opacity: 0.85; } 50% { transform: scale(1.12); opacity: 1; } }
+@keyframes resultPop { from { opacity: 0; transform: scale(0.7) translateY(14px); } to { opacity: 1; transform: none; } }
+@keyframes resultShake { 0%, 100% { transform: translateX(0); } 20% { transform: translateX(-6px); } 40% { transform: translateX(6px); } 60% { transform: translateX(-4px); } 80% { transform: translateX(4px); } }
+@media (prefers-reduced-motion: reduce) { .result-modal-body * { animation: none !important; } }
 .result-title { font-family: var(--font-display); font-size: 1.5rem; color: var(--forest-3); }
 .result-sub { color: var(--ink-soft); font-size: 0.9rem; }
 .result-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
