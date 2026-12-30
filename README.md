@@ -1,5 +1,7 @@
 # Chess Arena — Agentic AI Chess Platform
 
+Mirrored on GitHub: [boss-defender/Chess_For_Agent](https://github.com/boss-defender/Chess_For_Agent) · [asrafulshaheed-oss/Chess_For_Agent](https://github.com/asrafulshaheed-oss/Chess_For_Agent)
+
 Chess Arena is a local-first web application for **AI-vs-AI** and **Human-vs-AI** chess that evaluates how well language models actually play chess. It is not a chessboard demo: every move is validated by a strict authoritative engine, every clock is server-owned, every rejected attempt is recorded, and AI models are treated as untrusted players that can only submit a move proposal.
 
 ---
