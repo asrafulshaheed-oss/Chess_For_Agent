@@ -1,0 +1,639 @@
+"""Game controller tests: AI orchestration, undo, clocks, dynamic rules."""
+from __future__ import annotations
+
+import asyncio
+import json
+
+import pytest
+
+from chess_arena.game import GameController, GameError
+from chess_arena.providers.base import ProviderConfig, ProviderError
+from chess_arena.reasoning import ReasoningCapabilities
+from conftest import (
+    FakeClock,
+    HangingFirstProvider,
+    HangingProvider,
+    ScriptedProvider,
+    StubbornProvider,
+    ai_config,
+    make_controller,
+    wait_until,
+)
+
+
+def provider_for(model: str, responses=None, **kwargs):
+    return ScriptedProvider(ProviderConfig(provider="custom", model=model, base_url="http://mock.local/v1"), responses, **kwargs)
+
+
+async def hang(req):
+    await asyncio.Event().wait()
+
+
+# --------------------------------------------------------------------- AI vs AI
+async def test_ai_vs_ai_fools_mate_complete(tmp_path, fake_clock):
+    white = provider_for("white-model", ['f2f3', 'g2g4'])
+    black = provider_for("black-model", ['e7e5', 'd8h4'])
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        assert ctrl.mode == "ai_vs_ai" and ctrl.state == "ready"
+        await ctrl.start()
+        await wait_until(lambda: ctrl.state == "finished")
+        assert ctrl.result["winner"] == "black"
+        assert ctrl.result["reason"] == "checkmate"
+        assert ctrl.result["pgn_result"] == "0-1"
+        assert len(ctrl.history) == 4
+        assert [r.san for r in ctrl.history] == ["f3", "e5", "g4", "Qh4#"]
+        assert ctrl.stats.white.accepted_moves == 2
+        assert ctrl.stats.black.accepted_moves == 2
+        assert ctrl.stats.white.prompt_tokens == 22
+        assert ctrl.stats.white.completion_tokens == 14
+        assert ctrl.stats.white.avg_response_ms == pytest.approx(12.5)
+        assert ctrl.stats.white.total_thinking_ms == pytest.approx(25.0)
+        pgn = ctrl.pgn_string()
+        assert "1. f3 e5 2. g4 Qh4#" in pgn
+        assert '[Result "0-1"]' in pgn
+        state = ctrl.get_state()
+        assert state["result"]["result_text"].startswith("Black")
+        assert state["legal_moves"] == []
+        # AI vs AI: undo and resign are unavailable.
+        with pytest.raises(GameError) as exc:
+            await ctrl.undo()
+        assert exc.value.code == "undo_unavailable"
+        with pytest.raises(GameError) as exc2:
+            await ctrl.resign("white")
+        assert exc2.value.status == 403
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_ai_illegal_move_is_rejected_and_retried(tmp_path, fake_clock):
+    white = provider_for("white-model")
+    black = provider_for("black-model", ['{"move":"e7e4"}', '{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human", "display_name": "Human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2 and ctrl.active_side == "white")
+        assert [r.san for r in ctrl.history] == ["e4", "e5"]
+        assert ctrl.stats.black.illegal_attempts == 1
+        assert ctrl.stats.black.retries >= 1
+        assert ctrl.stats.black.accepted_moves == 1
+        assert len(black.requests) == 2
+        retry_prompt = black.requests[1].user_prompt
+        assert "YOUR PREVIOUS RESPONSE WAS REJECTED" in retry_prompt
+        assert "illegal move" in retry_prompt.lower()
+        assert "e7e5" in retry_prompt
+        rejected = [e for e in ctrl.events if e["type"] == "move_rejected"]
+        assert len(rejected) == 1
+        assert rejected[0]["data"]["error_kind"] == "illegal"
+        assert rejected[0]["data"]["side"] == "black"
+        assert ctrl.engine.fen() != ctrl.history[0].fen_before  # board advanced normally
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_ai_parse_failure_retried(tmp_path, fake_clock):
+    black = provider_for("black-model", ["I refuse to output JSON", '{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2)
+        assert ctrl.stats.black.parsing_failures == 1
+        assert ctrl.stats.black.accepted_moves == 1
+        assert len(black.requests) == 2
+        assert "could not find a move" in black.requests[1].user_prompt
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_ai_provider_error_retry_then_success(tmp_path, fake_clock):
+    err = ProviderError("temporary upstream failure", category="server", retryable=True)
+    black = provider_for("black-model", [err, '{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2)
+        assert ctrl.stats.black.provider_errors == 1
+        assert ctrl.stats.black.retries >= 1
+        assert [r.san for r in ctrl.history] == ["e4", "e5"]
+        events = [e["type"] for e in ctrl.events]
+        assert "provider_error" in events
+        assert ctrl.error_state is None
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_unlimited_ai_failure_is_actionable_not_forfeit(tmp_path, fake_clock):
+    err = ProviderError("auth rejected", category="auth", retryable=False)
+    black = provider_for("black-model", [err])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: ctrl.error_state is not None and (ctrl.ai_task is None or ctrl.ai_task.done()))
+        assert ctrl.state == "running"  # no fabricated forfeit
+        assert len(ctrl.history) == 1  # board intact
+        assert ctrl.result is None
+        assert ctrl.get_state()["can_retry_ai"] is True
+        assert any(e["type"] == "ai_error" for e in ctrl.events)
+        # Pause/resume must not silently retry a failed AI; the error state persists.
+        await ctrl.pause()
+        await ctrl.resume()
+        await asyncio.sleep(0.05)
+        assert ctrl.error_state is not None
+        assert len(black.requests) == 1
+        # Retry succeeds after the provider recovers.
+        black.responses.append('{"move":"e7e5"}')
+        await ctrl.retry_move()
+        await wait_until(lambda: len(ctrl.history) == 2)
+        assert ctrl.error_state is None
+        assert [r.san for r in ctrl.history] == ["e4", "e5"]
+        assert any(e["type"] == "ai_retry_requested" for e in ctrl.events)
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_limited_move_time_provider_failure_eventually_times_out(tmp_path, fake_clock):
+    err = ProviderError("server down", category="server", retryable=True)
+    black = provider_for("black-model", [err, err, err, err, err])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": 60})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: ctrl.error_state is not None and (ctrl.ai_task is None or ctrl.ai_task.done()))
+        assert ctrl.state == "running"  # clock still runs until deadline
+        fake_clock.advance(61)
+        await ctrl._on_tick()
+        assert ctrl.state == "finished"
+        assert ctrl.result["winner"] == "white"
+        assert ctrl.result["reason"] == "timeout_move"
+        assert ctrl.stats.black.timeouts == 1
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_hanging_ai_times_out_on_move_deadline(tmp_path, fake_clock):
+    black = HangingProvider(ProviderConfig(provider="custom", model="black-model", base_url="http://mock.local/v1"))
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": 60})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await asyncio.wait_for(black.started.wait(), timeout=1)
+        fake_clock.advance(59)
+        await ctrl._on_tick()
+        assert ctrl.state == "running"
+        fake_clock.advance(2)
+        await ctrl._on_tick()
+        assert ctrl.state == "finished"
+        assert ctrl.result["winner"] == "white"
+        assert ctrl.result["reason"] == "timeout_move"
+        assert ctrl.stats.black.timeouts == 1
+        assert len(ctrl.history) == 1  # no fabricated move
+        await wait_until(lambda: black.cancelled >= 1)
+    finally:
+        await ctrl.shutdown()
+
+
+# ------------------------------------------------------------------ Human vs AI
+async def test_human_vs_ai_move_and_multiple_undo(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"e7e5"}', '{"move":"e7e5"}', '{"move":"d7d5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human", "display_name": "Human"}, ai_config("black-model"), {"total_limit": 300, "move_limit": 60})
+        assert ctrl.mode == "human_vs_ai" and ctrl.human_side == "white"
+        await ctrl.start()
+        assert ctrl.active_side == "white"
+        await ctrl.play_human_move("e2e4")
+        assert ctrl.active_side == "black"
+        await wait_until(lambda: len(ctrl.history) == 2 and ctrl.active_side == "white")
+        assert [r.san for r in ctrl.history] == ["e4", "e5"]
+        fen_after_two = ctrl.engine.fen()
+
+        # Undo a full human+AI pair; move clock restarts fresh, total is not refunded.
+        fake_clock.advance(30)
+        assert ctrl.clocks.remaining_total() == 270
+        res = await ctrl.undo()
+        assert res["undone_plies"] == 2
+        assert res["undone_moves"] == ["e4", "e5"]
+        assert len(ctrl.history) == 0
+        assert ctrl.engine.fen() == "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        assert ctrl.active_side == "white"
+        assert ctrl.clocks.remaining_total() == 270  # not refunded
+        assert ctrl.clocks.remaining_move() == 60  # fresh move clock for new turn
+        assert ctrl.undo_count == 1
+        undo_events = [e for e in ctrl.events if e["type"] == "undo"]
+        assert len(undo_events) == 1
+        assert undo_events[0]["data"]["clock_note"]
+
+        # Play two full rounds, then undo twice back to the start.
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2 and ctrl.active_side == "white")
+        await ctrl.play_human_move("d2d4")
+        await wait_until(lambda: len(ctrl.history) == 4 and ctrl.active_side == "white")
+        assert [r.san for r in ctrl.history] == ["e4", "e5", "d4", "d5"]
+        fen_after_four = ctrl.engine.fen()
+        assert fen_after_four != fen_after_two
+
+        res = await ctrl.undo()
+        assert res["undone_plies"] == 2
+        assert [r.san for r in ctrl.history] == ["e4", "e5"]
+        assert ctrl.engine.fen() == fen_after_two
+        res = await ctrl.undo()
+        assert res["undone_plies"] == 2
+        assert len(ctrl.history) == 0
+        assert ctrl.undo_count == 3
+        with pytest.raises(GameError) as exc:
+            await ctrl.undo()
+        assert exc.value.code == "nothing_to_undo"
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_undo_while_ai_thinking_cancels_request(tmp_path, fake_clock):
+    black = HangingProvider(ProviderConfig(provider="custom", model="black-model", base_url="http://mock.local/v1"))
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await asyncio.wait_for(black.started.wait(), timeout=1)
+        assert ctrl.active_side == "black"
+        res = await ctrl.undo()
+        assert res["undone_plies"] == 1
+        assert len(ctrl.history) == 0
+        assert ctrl.active_side == "white"
+        assert ctrl.error_state is None
+        await wait_until(lambda: black.cancelled >= 1)
+        await asyncio.sleep(0.05)
+        assert ctrl.engine.fen() == "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        assert len(ctrl.history) == 0
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_human_illegal_and_wrong_turn_moves_rejected(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        fen = ctrl.engine.fen()
+        with pytest.raises(GameError) as exc:
+            await ctrl.play_human_move("e2e5")
+        assert exc.value.code == "illegal_move" and exc.value.status == 400
+        with pytest.raises(GameError) as exc2:
+            await ctrl.play_human_move("e7e5")  # black piece on white's turn
+        assert exc2.value.code == "illegal_move"
+        assert ctrl.engine.fen() == fen
+        assert len(ctrl.history) == 0
+        # Rejected attempts are recorded.
+        assert any(e["type"] == "move_rejected" for e in ctrl.events)
+        # Legal move then wrong-turn attempt.
+        await ctrl.play_human_move("e2e4")
+        with pytest.raises(GameError) as exc3:
+            await ctrl.play_human_move("d2d4")  # AI's turn now
+        assert exc3.value.code in ("not_your_turn", "illegal_move")
+        await wait_until(lambda: len(ctrl.history) == 2)
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_human_move_forbidden_in_ai_vs_ai(tmp_path, fake_clock):
+    white = HangingProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"))
+    black = provider_for("black-model")
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        with pytest.raises(GameError) as exc:
+            await ctrl.play_human_move("e2e4")
+        assert exc.value.status == 403
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_human_timeout_loses_on_time(tmp_path, fake_clock):
+    black = provider_for("black-model")
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": 30})
+        await ctrl.start()
+        fake_clock.advance(31)
+        await ctrl._on_tick()
+        assert ctrl.state == "finished"
+        assert ctrl.result["winner"] == "black"
+        assert ctrl.result["reason"] == "timeout_move"
+        assert ctrl.stats.white.timeouts == 1
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_resign_and_undo_reopens_finished_game(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2)
+        await ctrl.resign("white")
+        assert ctrl.state == "finished"
+        assert ctrl.result["winner"] == "black"
+        assert ctrl.result["reason"] == "resign"
+        assert ctrl.get_state()["can_undo"] is True
+        # Undo after finish reopens the game and removes the human's last move + reply.
+        res = await ctrl.undo()
+        assert res["undone_plies"] == 2
+        assert ctrl.state == "running"
+        assert ctrl.result is None
+        assert len(ctrl.history) == 0
+        assert ctrl.active_side == "white"
+    finally:
+        await ctrl.shutdown()
+
+
+# ------------------------------------------------------------------- total time
+async def test_total_time_expiry_capture_count_win(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"d7d5"}', hang])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": 100, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2 and ctrl.active_side == "white")
+        await ctrl.play_human_move("e4d5")  # white captures one pawn
+        await wait_until(lambda: ctrl.active_request is not None and ctrl.active_side == "black")
+        assert ctrl.stats.white.captures == 1
+        fake_clock.advance(101)
+        await ctrl._on_tick()
+        assert ctrl.state == "finished"
+        assert ctrl.result["winner"] == "white"
+        assert ctrl.result["reason"] == "timeout_total_capture"
+        assert ctrl.result["captured"]["white_count"] == 1
+        assert ctrl.result["captured"]["black_count"] == 0
+        assert "White: 1, Black: 0" in ctrl.result["detail"]
+        timeout_events = [e for e in ctrl.events if e["type"] == "timeout"]
+        assert timeout_events[-1]["data"]["channel"] == "total"
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_total_time_expiry_equal_captures_is_draw(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"e7e5"}', hang])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": 100, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2 and ctrl.active_side == "white")
+        await ctrl.play_human_move("g1f3")
+        await wait_until(lambda: ctrl.active_request is not None and ctrl.active_side == "black")
+        fake_clock.advance(101)
+        await ctrl._on_tick()
+        assert ctrl.state == "finished"
+        assert ctrl.result["winner"] is None
+        assert ctrl.result["reason"] == "timeout_total_capture"
+        assert ctrl.result["is_draw"] is True
+    finally:
+        await ctrl.shutdown()
+
+
+# ------------------------------------------------------------- dynamic clocks
+async def test_dynamic_total_increase_preserves_elapsed_and_resubmits_ai(tmp_path, fake_clock):
+    white = HangingFirstProvider(
+        ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"),
+        ['{"move":"e2e4"}', hang],
+    )
+    black = provider_for("black-model", ['{"move":"e7e5"}', hang])
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": 1800, "move_limit": None})
+        await ctrl.start()
+        await asyncio.wait_for(white.first_started.wait(), timeout=1)
+        fake_clock.advance(1200)  # 20 minutes elapsed of 30 minute limit
+        state = await ctrl.update_clock(3600, None)
+        assert state["clock"]["remaining_total"] == pytest.approx(2400)
+        assert state["clock"]["elapsed_total"] == pytest.approx(1200)
+        await wait_until(lambda: len(ctrl.history) >= 1)
+        assert len(white.requests) >= 2
+        prompt = white.requests[1].user_prompt
+        assert "total time limit changed from 30m to 1h" in prompt
+        assert "remaining total time is now 40m" in prompt
+        assert "NOTICE: Your previous in-flight response was cancelled" in prompt
+        assert any("total time limit changed from 30m to 1h" in rc for rc in ctrl.rule_changes)
+        changed = [e for e in ctrl.events if e["type"] == "clock_changed"]
+        assert changed and changed[-1]["data"]["elapsed_total_preserved"] == pytest.approx(1200)
+        assert ctrl.history[0].san == "e4"
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_dynamic_total_decrease_already_expired_ends_match_immediately(tmp_path, fake_clock):
+    white = HangingProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"))
+    black = HangingProvider(ProviderConfig(provider="custom", model="black-model", base_url="http://mock.local/v1"))
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": 100, "move_limit": None})
+        await ctrl.start()
+        fake_clock.advance(150)
+        state = await ctrl.update_clock(120, None)
+        assert state["state"] == "finished"
+        assert state["result"]["reason"] == "timeout_total_capture"
+        assert state["result"]["winner"] is None
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_changing_move_time_below_elapsed_times_out_immediately(tmp_path, fake_clock):
+    white = HangingProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"))
+    black = provider_for("black-model")
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": 60})
+        await ctrl.start()
+        await asyncio.wait_for(white.started.wait(), timeout=1)
+        fake_clock.advance(40)
+        state = await ctrl.update_clock(None, 30)
+        assert state["state"] == "finished"
+        assert state["result"]["winner"] == "black"
+        assert state["result"]["reason"] == "timeout_move"
+        assert ctrl.stats.white.timeouts == 1
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_one_fourth_rule_enforced_on_new_game_and_update(tmp_path, fake_clock):
+    white = HangingProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"))
+    black = provider_for("black-model")
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        with pytest.raises(GameError) as exc:
+            await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": 600, "move_limit": 151})
+        assert exc.value.code == "invalid_config" and exc.value.status == 422
+        assert "one fourth" in exc.value.message
+
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": 600, "move_limit": 150})
+        await ctrl.start()
+        with pytest.raises(GameError) as exc2:
+            await ctrl.update_clock(600, 151)
+        assert exc2.value.code == "invalid_config"
+        assert ctrl.clocks.move_limit == 150  # unchanged on rejected update
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_switch_clock_modes_mid_game(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2 and ctrl.active_side == "white")
+        state = await ctrl.update_clock(600, 150)
+        assert state["clock"]["mode"] == 4
+        assert state["clock"]["remaining_total"] == pytest.approx(600)
+        assert state["clock"]["remaining_move"] == pytest.approx(150)
+        state = await ctrl.update_clock(None, None)
+        assert state["clock"]["mode"] == 1
+        assert state["clock"]["remaining_total"] is None
+        assert state["clock"]["remaining_move"] is None
+        assert state["state"] == "running"
+        assert len(ctrl.rule_changes) == 2
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_invalid_new_game_config_keeps_existing_match_intact(tmp_path, fake_clock):
+    white = HangingProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"))
+    black = provider_for("black-model")
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await asyncio.wait_for(white.started.wait(), timeout=1)
+        original_id = ctrl.match_id
+        # Invalid replacement configuration must not tear down the running match.
+        with pytest.raises(GameError):
+            await ctrl.new_game({"kind": "human"}, {"kind": "human"}, {})
+        assert ctrl.state == "running"
+        assert ctrl.match_id == original_id
+        assert ctrl.ai_task is not None and not ctrl.ai_task.done()
+        with pytest.raises(GameError):
+            await ctrl.new_game(
+                ai_config("white-model"), ai_config("black-model"), {"total_limit": 600, "move_limit": 200}
+            )
+        assert ctrl.state == "running" and ctrl.match_id == original_id
+    finally:
+        await ctrl.shutdown()
+
+
+# ------------------------------------------------------------- pause / resume
+async def test_pause_resume_freezes_clock_and_restarts_ai(tmp_path, fake_clock):
+    white = HangingFirstProvider(
+        ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"),
+        ['{"move":"e2e4"}', hang],
+    )
+    black = provider_for("black-model", ['{"move":"e7e5"}', hang])
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": 300, "move_limit": 60})
+        await ctrl.start()
+        await asyncio.wait_for(white.first_started.wait(), timeout=1)
+        fake_clock.advance(10)
+        state = await ctrl.pause()
+        assert state["state"] == "paused"
+        assert ctrl.clocks.paused
+        assert ctrl.active_request is None
+        fake_clock.advance(100)
+        assert ctrl.clocks.elapsed_total() == pytest.approx(10)
+        assert ctrl.clocks.remaining_total() == pytest.approx(290)
+        state = await ctrl.resume()
+        assert state["state"] == "running"
+        await wait_until(lambda: len(ctrl.history) >= 2)
+        assert white.calls >= 2
+        assert [r.san for r in ctrl.history[:2]] == ["e4", "e5"]
+        assert ctrl.clocks.elapsed_total() == pytest.approx(10)
+        assert any(e["type"] == "game_paused" for e in ctrl.events)
+        assert any(e["type"] == "game_resumed" for e in ctrl.events)
+    finally:
+        await ctrl.shutdown()
+
+
+# --------------------------------------------------------------- stale response
+async def test_late_response_after_pause_is_ignored(tmp_path, fake_clock):
+    stubborn = StubbornProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"), '{"move":"e2e4"}')
+    black = provider_for("black-model")
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": stubborn, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await asyncio.wait_for(stubborn.started.wait(), timeout=1)
+        await ctrl.pause()
+        # The stubborn provider ignores cancellation and returns a late response.
+        stubborn.release.set()
+        await asyncio.sleep(0.1)
+        assert len(ctrl.history) == 0
+        assert ctrl.engine.fen() == "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1"
+        assert ctrl.state == "paused"
+        assert any(e["type"] == "stale_response_ignored" for e in ctrl.events)
+    finally:
+        await ctrl.shutdown()
+
+
+# --------------------------------------------------------------- warnings to AI
+async def test_time_warning_cancels_and_resubmits_ai_with_updated_context(tmp_path, fake_clock):
+    white = HangingFirstProvider(
+        ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"),
+        ['{"move":"e2e4"}'],
+    )
+    black = provider_for("black-model", ['{"move":"e7e5"}', hang])
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": 60})
+        await ctrl.start()
+        await asyncio.wait_for(white.first_started.wait(), timeout=1)
+        fake_clock.advance(40)  # 20 seconds remain -> first warning threshold
+        await ctrl._on_tick()
+        await wait_until(lambda: len(white.requests) >= 2)
+        prompt = white.requests[1].user_prompt
+        assert "TIME WARNING" in prompt
+        assert "20s" in prompt
+        assert "cancelled" in prompt.lower()
+        assert any(e["type"] == "time_warning" for e in ctrl.events)
+        await wait_until(lambda: len(ctrl.history) >= 1)
+        assert ctrl.history[0].san == "e4"
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_stall_warning_in_unlimited_mode_does_not_forfeit(tmp_path, fake_clock):
+    white = HangingProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"))
+    black = provider_for("black-model")
+    ctrl = make_controller(
+        tmp_path,
+        fake_clock,
+        {"white-model": white, "black-model": black},
+        stall_warn_seconds=50,
+    )
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await asyncio.wait_for(white.started.wait(), timeout=1)
+        fake_clock.advance(60)
+        await ctrl._on_tick()
+        assert ctrl.state == "running"
+        assert ctrl.result is None
+        assert ctrl.error_state is None
+        assert any(e["type"] == "stall_warning" for e in ctrl.events)
+    finally:
+        await ctrl.shutdown()
