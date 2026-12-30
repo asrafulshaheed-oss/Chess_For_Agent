@@ -335,10 +335,16 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .strip-badge.lose { background: var(--danger-soft); color: var(--danger); }
 
 .board-shell {
-  padding: 14px;
-  border-radius: 20px;
-  background: linear-gradient(155deg, #21483a, var(--board-frame) 70%);
-  box-shadow: inset 0 0 0 1px rgba(201, 168, 106, 0.4), var(--shadow-lg);
+  position: relative;
+  padding: 15px;
+  border-radius: 22px;
+  background: linear-gradient(150deg, #2a5844 0%, #1a3e30 45%, #0f2a21 100%);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), inset 0 0 0 1px rgba(201, 168, 106, 0.4),
+    0 24px 55px rgba(12, 30, 23, 0.38), 0 4px 12px rgba(12, 30, 23, 0.22);
+}
+.board-shell::before {
+  content: ""; position: absolute; inset: 6px; border-radius: 17px;
+  border: 1px solid rgba(201, 168, 106, 0.34); pointer-events: none; z-index: 5;
 }
 .board {
   display: grid;
@@ -346,53 +352,55 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
   grid-template-rows: repeat(8, 1fr);
   aspect-ratio: 1 / 1;
   width: 100%;
-  border-radius: 8px;
+  border-radius: 10px;
   overflow: hidden;
   user-select: none;
-  box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 0 0 1px rgba(8, 22, 16, 0.6), 0 2px 10px rgba(0, 0, 0, 0.25), inset 0 0 26px rgba(0, 0, 0, 0.12);
 }
 .square {
   position: relative;
   display: grid;
   place-items: center;
   aspect-ratio: 1 / 1;
-  transition: box-shadow 0.12s ease;
+  transition: box-shadow 0.15s ease, filter 0.15s ease;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.045);
 }
 .square.light {
   background:
-    radial-gradient(120% 120% at 20% 15%, rgba(255, 255, 255, 0.5), transparent 55%),
-    linear-gradient(135deg, #f0ecdc, var(--board-light) 55%, #e4dfca);
+    radial-gradient(130% 130% at 18% 12%, rgba(255, 255, 255, 0.74), transparent 58%),
+    linear-gradient(145deg, #fbf8ee 0%, #f1ebd9 55%, #e5ddc7 100%);
 }
 .square.dark {
   background:
-    radial-gradient(120% 120% at 80% 85%, rgba(23, 51, 40, 0.28), transparent 60%),
-    linear-gradient(135deg, #8ba57a, var(--board-dark) 55%, #708b5f);
+    radial-gradient(130% 130% at 82% 88%, rgba(16, 45, 34, 0.32), transparent 62%),
+    linear-gradient(145deg, #98b18d 0%, #7e9b74 52%, #67865f 100%);
 }
 .square .coord {
-  position: absolute; font-size: clamp(8px, 1.1vw, 11px); font-weight: 700;
-  opacity: 0.55; pointer-events: none; font-family: var(--font-mono);
+  position: absolute; font-size: clamp(8px, 1vw, 10.5px); font-weight: 700;
+  opacity: 0.5; pointer-events: none; font-family: var(--font-body); letter-spacing: 0.02em;
 }
 .square .coord.file { right: 4px; bottom: 2px; }
 .square .coord.rank { left: 3px; top: 2px; }
-.square.light .coord { color: #4d5d4a; }
-.square.dark .coord { color: #f0ecdc; }
+.square.light .coord { color: #6b7a63; }
+.square.dark .coord { color: #f4f0e0; }
 
 .square.last-move::after {
   content: ""; position: absolute; inset: 0;
-  background: rgba(201, 168, 106, 0.34);
-  box-shadow: inset 0 0 0 2px rgba(201, 168, 106, 0.7);
+  background: radial-gradient(circle at 50% 50%, rgba(201, 168, 106, 0.4), rgba(201, 168, 106, 0.22) 72%);
+  box-shadow: inset 0 0 0 2px rgba(201, 168, 106, 0.78);
   pointer-events: none;
 }
-.square.selected { box-shadow: inset 0 0 0 4px rgba(201, 168, 106, 0.95); z-index: 2; }
+.square.selected { box-shadow: inset 0 0 0 3px rgba(201, 168, 106, 0.98), inset 0 0 0 5px rgba(255, 255, 255, 0.32); z-index: 2; }
 .square.legal-target::before {
-  content: ""; position: absolute; width: 26%; height: 26%; border-radius: 50%;
-  background: rgba(23, 51, 40, 0.38);
-  box-shadow: 0 0 0 2px rgba(246, 241, 226, 0.35);
+  content: ""; position: absolute; width: 24%; height: 24%; border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, rgba(255, 255, 255, 0.6), rgba(23, 51, 40, 0.44));
+  box-shadow: 0 0 0 2px rgba(246, 241, 226, 0.42), 0 2px 5px rgba(0, 0, 0, 0.2);
   pointer-events: none; z-index: 3;
 }
 .square.legal-capture::before {
-  content: ""; position: absolute; inset: 6%; border-radius: 50%;
-  border: 4px solid rgba(23, 51, 40, 0.45);
+  content: ""; position: absolute; inset: 5%; border-radius: 50%;
+  border: 3.5px solid rgba(23, 51, 40, 0.42);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.25);
   pointer-events: none; z-index: 3;
 }
 .square.check::after {
@@ -401,20 +409,23 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
   pointer-events: none;
 }
 .square.interactive { cursor: pointer; }
-.square.interactive:hover { box-shadow: inset 0 0 0 3px rgba(246, 241, 226, 0.5); }
+.square.interactive:hover { box-shadow: inset 0 0 0 3px rgba(255, 255, 255, 0.55); filter: brightness(1.04); }
 .square.drag-over { box-shadow: inset 0 0 0 4px rgba(201, 168, 106, 0.95); }
 
 .piece {
-  width: 86%; height: 86%;
+  width: 88%; height: 88%;
   pointer-events: none;
-  filter: drop-shadow(0 3px 3px rgba(12, 28, 22, 0.35));
   position: relative; z-index: 1;
+  filter: drop-shadow(0 4px 5px rgba(10, 25, 19, 0.32)) drop-shadow(0 1px 1px rgba(0, 0, 0, 0.22));
 }
-.piece-white { color: #f7f2e3; --piece-outline: #2a4a3b; }
-.piece-black { color: #1f4638; --piece-outline: #0c231b; }
-.piece .piece-body { fill: currentColor; stroke: var(--piece-outline); stroke-width: 2.6; stroke-linejoin: round; stroke-linecap: round; }
-.piece .piece-detail { fill: none; stroke: var(--piece-outline); stroke-width: 2; stroke-linecap: round; opacity: 0.75; }
-.piece .piece-dot { fill: var(--piece-outline); opacity: 0.85; }
+.piece-white { --piece-outline: #31513f; --piece-detail: #b08a45; --piece-eye: #2a4a3b; --piece-accent: #c9a86a; }
+.piece-black { --piece-outline: #0a2119; --piece-detail: #d8bd86; --piece-eye: #f2ead4; --piece-accent: #e0c58e; }
+.piece .pb { fill: url(#pGradW); stroke: var(--piece-outline); stroke-width: 2.1; stroke-linejoin: round; stroke-linecap: round; }
+.piece-black .pb { fill: url(#pGradB); }
+.piece .ph { fill: url(#pSheen); opacity: 0.62; }
+.piece .pd { fill: none; stroke: var(--piece-detail); stroke-width: 1.9; stroke-linecap: round; opacity: 0.88; }
+.piece .pe { fill: var(--piece-eye); opacity: 0.92; }
+.piece .pa { fill: var(--piece-accent); opacity: 0.9; }
 .square.just-moved .piece { animation: pieceLand 0.22s ease; }
 @keyframes pieceLand { from { transform: scale(1.12) translateY(-4%); } to { transform: none; } }
 

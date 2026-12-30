@@ -1,44 +1,45 @@
 // Self-contained SVG chess pieces (stone & forest palette).
 
 const SHAPES = {
-  p: `
-    <circle class="piece-body" cx="50" cy="29" r="11"/>
-    <path class="piece-body" d="M39 42 Q50 38 61 42 L58 70 H42 Z"/>
-    <rect class="piece-body" x="34" y="40" width="32" height="7" rx="3.5"/>
-    <path class="piece-body" d="M31 86 Q31 75 41 73 H59 Q69 75 69 86 Z"/>
-    <rect class="piece-body" x="28" y="85" width="44" height="6" rx="3"/>`,
-  r: `
-    <path class="piece-body" d="M29 23 H39 V31 H45 V23 H55 V31 H61 V23 H71 V39 L64 45 V72 L71 77 V86 H29 V77 L36 72 V45 L29 39 Z"/>
-    <rect class="piece-body" x="27" y="85" width="46" height="6" rx="3"/>
-    <path class="piece-detail" d="M42 50 H58 M42 58 H58"/>`,
-  n: `
-    <path class="piece-body" d="M34 85 Q33 68 42 57 Q36 52 34 44 Q40 35 48 33 L50 23 L59 29 Q73 34 77 50 Q79 62 70 68 L68 85 Z"/>
-    <circle class="piece-dot" cx="57" cy="45" r="2.6"/>
-    <path class="piece-detail" d="M44 46 Q50 40 54 36 M46 58 Q56 54 64 60"/>
-    <rect class="piece-body" x="28" y="85" width="44" height="6" rx="3"/>`,
-  b: `
-    <circle class="piece-body" cx="50" cy="18" r="5"/>
-    <path class="piece-body" d="M50 25 Q67 37 64 53 Q61 63 50 66 Q39 63 36 53 Q33 37 50 25 Z"/>
-    <path class="piece-detail" d="M50 34 V53 M44 44 H56"/>
-    <rect class="piece-body" x="35" y="64" width="30" height="7" rx="3.5"/>
-    <path class="piece-body" d="M33 86 Q33 76 42 74 H58 Q67 76 67 86 Z"/>
-    <rect class="piece-body" x="28" y="85" width="44" height="6" rx="3"/>`,
-  q: `
-    <circle class="piece-body" cx="27" cy="33" r="4"/>
-    <circle class="piece-body" cx="38" cy="26" r="4"/>
-    <circle class="piece-body" cx="50" cy="22" r="4.5"/>
-    <circle class="piece-body" cx="62" cy="26" r="4"/>
-    <circle class="piece-body" cx="73" cy="33" r="4"/>
-    <path class="piece-body" d="M27 37 L37 66 H63 L73 37 L62 48 L56 31 L50 47 L44 31 L38 48 Z"/>
-    <rect class="piece-body" x="35" y="65" width="30" height="7" rx="3.5"/>
-    <path class="piece-body" d="M32 86 Q32 76 41 74 H59 Q68 76 68 86 Z"/>
-    <rect class="piece-body" x="27" y="85" width="46" height="6" rx="3"/>`,
-  k: `
-    <path class="piece-body" d="M45 11 H55 V20 H64 V29 H55 V38 H45 V29 H36 V20 H45 Z"/>
-    <path class="piece-body" d="M32 40 Q40 34 50 39 Q60 34 68 40 L64 68 H36 Z"/>
-    <rect class="piece-body" x="35" y="66" width="30" height="7" rx="3.5"/>
-    <path class="piece-body" d="M32 86 Q32 76 41 74 H59 Q68 76 68 86 Z"/>
-    <rect class="piece-body" x="27" y="85" width="46" height="6" rx="3"/>`,
+  p: `<circle class="pb" cx="50" cy="27" r="11.5"/>
+    <path class="pb" d="M41 39.5 Q50 35.5 59 39.5 Q62.5 41 60 44.5 Q56 50.5 57 58 Q59 67 63.5 72.5 H36.5 Q41 67 43 58 Q44 50.5 40 44.5 Q37.5 41 41 39.5 Z"/>
+    <path class="ph" d="M42.5 22 Q47 18 53.5 20.5 Q49 21.5 46 26.5 Q43.5 25.5 42.5 22 Z"/>
+    <rect class="pb" x="36" y="71.5" width="28" height="6.5" rx="3.25"/>
+    <path class="pb" d="M29 86.5 Q29 80.5 37 78.5 H63 Q71 80.5 71 86.5 V87.5 Q71 90.5 67 90.5 H33 Q29 90.5 29 87.5 Z"/>
+    <path class="pd" d="M38 77.5 H62"/><rect class="pa" x="40" y="73" width="20" height="1.2" rx=".6"/>`,
+  r: `<path class="pb" d="M31 22 H40 V29 H46 V22 H54 V29 H60 V22 H69 V37 Q69 40.5 65.5 42.5 L62 44.5 V66 Q62 69.5 65.5 71.5 L69 73.5 V78 H31 V73.5 L34.5 71.5 Q38 69.5 38 66 V44.5 L34.5 42.5 Q31 40.5 31 37 Z"/>
+    <path class="ph" d="M34.5 25.5 H38.5 V31 H34.5 Z M61.5 25.5 H65.5 V31 H61.5 Z" opacity=".4"/>
+    <rect class="pb" x="35" y="77.5" width="30" height="6.5" rx="3.25"/>
+    <path class="pb" d="M28 86.5 Q28 81 36 79 H64 Q72 81 72 86.5 V87.5 Q72 90.5 68 90.5 H32 Q28 90.5 28 87.5 Z"/>
+    <path class="pd" d="M43 52 H57 M43 58.5 H57 M38 83.5 H62"/><rect class="pa" x="40" y="79" width="20" height="1.2" rx=".6"/>`,
+  n: `<path class="pb" d="M33.5 78 Q32.5 66 38 57 Q34 52.5 33 46.5 Q33 40 39 35.5 Q44 32 49 31 L51 22 Q52.5 18.5 56 20.5 L61.5 25.5 Q73.5 30.5 77 45.5 Q80 58.5 72 66 Q68 69.5 67 75.5 L66 78.5 Z"/>
+    <path class="ph" d="M42.5 37 Q47.5 32.5 53 32.5 Q49 35.5 47 41 Q44 39.5 42.5 37 Z"/>
+    <circle class="pe" cx="58.5" cy="43" r="2.2"/>
+    <path class="pd" d="M52.5 24.5 Q55.5 27.5 55.5 31.5 M61.5 49 Q67.5 51.5 71.5 48.5 M46 60 Q55 57 63 62"/>
+    <rect class="pb" x="35" y="77.5" width="30" height="6.5" rx="3.25"/>
+    <path class="pb" d="M28 86.5 Q28 81 36 79 H64 Q72 81 72 86.5 V87.5 Q72 90.5 68 90.5 H32 Q28 90.5 28 87.5 Z"/>
+    <path class="pd" d="M38 83.5 H62"/><rect class="pa" x="40" y="79" width="20" height="1.2" rx=".6"/>`,
+  b: `<circle class="pb" cx="50" cy="15.5" r="5"/>
+    <path class="pb" d="M50 22.5 Q64 31.5 66 46 Q67.5 57 59 63.5 Q55 66.5 50 67.5 Q45 66.5 41 63.5 Q32.5 57 34 46 Q36 31.5 50 22.5 Z"/>
+    <path class="ph" d="M45.5 29.5 Q52 26 58 32.5 Q52 31 47.5 37 Q44.5 34 45.5 29.5 Z"/>
+    <path class="pd" d="M50 32.5 V56 M43.5 42.5 H56.5"/>
+    <rect class="pb" x="35.5" y="66" width="29" height="6.5" rx="3.25"/>
+    <path class="pb" d="M29 86.5 Q29 81 37 79 H63 Q71 81 71 86.5 V87.5 Q71 90.5 67 90.5 H33 Q29 90.5 29 87.5 Z"/>
+    <path class="pd" d="M38 83.5 H62"/><rect class="pa" x="40" y="79" width="20" height="1.2" rx=".6"/>`,
+  q: `<circle class="pb" cx="26" cy="32.5" r="3.7"/><circle class="pb" cx="37" cy="25.5" r="3.7"/><circle class="pb" cx="50" cy="21.5" r="4.1"/><circle class="pb" cx="63" cy="25.5" r="3.7"/><circle class="pb" cx="74" cy="32.5" r="3.7"/>
+    <path class="pb" d="M26 36.5 Q28 47 34 59.5 Q36 65.5 38 67.5 H62 Q64 65.5 66 59.5 Q72 47 74 36.5 L65 47.5 L59 30.5 L53 45.5 L50 28.5 L47 45.5 L41 30.5 L35 47.5 Z"/>
+    <path class="ph" d="M42.5 41.5 Q50 35.5 57.5 41.5 Q50 39.5 44 47.5 Z"/>
+    <path class="pd" d="M38 61.5 H62 M40 67.5 H60"/>
+    <rect class="pb" x="35" y="66.5" width="30" height="6.5" rx="3.25"/>
+    <path class="pb" d="M28 86.5 Q28 81 36 79 H64 Q72 81 72 86.5 V87.5 Q72 90.5 68 90.5 H32 Q28 90.5 28 87.5 Z"/>
+    <path class="pd" d="M38 83.5 H62"/><rect class="pa" x="40" y="79" width="20" height="1.2" rx=".6"/>`,
+  k: `<path class="pb" d="M46 9.5 H54 V17.5 H62 V25.5 H54 V33.5 H46 V25.5 H38 V17.5 H46 Z"/>
+    <path class="pb" d="M31 39.5 Q40 32.5 50 36.5 Q60 32.5 69 39.5 Q71.5 41 70 44.5 L66 67.5 H34 L30 44.5 Q28.5 41 31 39.5 Z"/>
+    <path class="ph" d="M38 42.5 Q45 38.5 50 41.5 Q45 42.5 40 48.5 Q37 46.5 38 42.5 Z"/>
+    <path class="pd" d="M50 43.5 V61.5 M41 47.5 Q45 53.5 44 61.5 M59 47.5 Q55 53.5 56 61.5"/>
+    <rect class="pb" x="35" y="66.5" width="30" height="6.5" rx="3.25"/>
+    <path class="pb" d="M28 86.5 Q28 81 36 79 H64 Q72 81 72 86.5 V87.5 Q72 90.5 68 90.5 H32 Q28 90.5 28 87.5 Z"/>
+    <path class="pd" d="M38 83.5 H62"/><rect class="pa" x="40" y="79" width="20" height="1.2" rx=".6"/>`,
 };
 
 export const PIECE_NAMES = {
