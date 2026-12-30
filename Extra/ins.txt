@@ -1,0 +1,104 @@
+read Rule.md first .
+
+today we are building something special.
+
+some necessary link for chess logic and inner codes :
+1) https://github.com/trb346/cli-chess.git
+2) https://github.com/fredzqm/Chess.git
+3) https://github.com/TMHSDigital/Static_Chess.git
+4) https://github.com/smangels/EL_chessGame.git
+
+It is recommended to download in Folder name : Help_Source and read their source code for logic or directly read and copy codes from github .
+
+also python have dedicated library.
+
+also here are other link for ai model playing chess :
+
+1) https://github.com/maxim-saplin/llm_chess.git
+2) https://github.com/DeadPackets/LLMChessArena.git
+3) https://github.com/Laszlobeer/chess-llm-vs-llm.git
+4) https://github.com/llm-chess-arena/llm-chess-arena.git
+
+It is recommended to download in Folder name : Help_Source and read their source code for logic or directly read and copy codes from github .
+
+another necessary  crush_colab : https://github.com/boss-defender/Colab-Crush.git
+It is recommended to download in Folder name : Help_Source and read their source code for logic or directly read and copy codes from github .
+
+You can also see colab file to understand google colab link : ~/Shared/All-Projects/Github_Projects/Series-C/Colab_New/
+
+ Remember, it is only read-only or analyze only. You cannot edit or modify any files outside the working directory.
+
+But you can copy any file from outside directory and paste it in working directory. Only copied item from outside and then paste them inside. Then what you will paste, you can look or modify that in your way if only if you want...
+
+Make a folder name work where you will keep all the work. Remember, we will update the project into the GitHub.
+
+
+what we are going to do :
+
+We are going to make a chess game, but it is not a normal chess game. It is completely different, cheesgame . This project will allow AI model running from local computer like Polama or LM Studio or Google Colub Tesla 4GPU. You know, in Google Collab there is a Tesla for GPU. Or API key like Token Harbor, Open Router, Orc Router.
+
+So I can use any three options: one completely local, run from local machine, number two, Google call up, Google Co-up GPU. Or any online GPU host platform. Number three is API key, like Token Herber Open Router ETC.
+
+
+We can play. AI versus AI. There will be a white and black chest. So I can use AI model, I can select AI model from API key or Google Collab or any online server or completely local or API key As opponent and as a personal, I can also use AI model that can be also run from local or online platform or anything to API key etc .
+
+Or it can be AI versus human. It can be AI versus AI, and also it can be AI versus human, where I will can give the move...
+
+
+Remember, wrong move is strongly disallowed, there should be no wrong move. And also lazy mate move shouldn't be stop .
+
+So there are also like reasoning system. You know, if I choose API key, or if I choose server, or if I even choose local, different AI model has different type of reasoning. Some model supports only low, medium high. Some AI models supports low, medium, high, X high. Some AI models supports up to max.
+
+AI model supports ultra so different AI model has different reasoning in real life. So it will detect those reasoning system of the AI model and then can be selected properly .
+I mean user can select or choose reasoning effort for ai model.
+
+total time: game playtime untill someone win or loss or draw . no stop .
+move time : game playtime untill someone win or loss or draw . no stop . but each move have limited time. after a certain time which user will select , ai model or user can't able to move their piece of chess. opponent time will be start.
+
+
+Now there are four type of play.
+
+1) Unlimited total time, unlimited move time. Okay, no restriction. But you have to understand that a have to work, like a shouldn't get stuck... Some AI model be like they got a stock, so no, this shouldn't be stuck.
+
+2) Unlimited total time, but limited move time. It is like if user choose one minute, then AI model can give the move within the 1 minute. But it is like 40 second AI didn't give any move, then the rest 20 seconds will be like it will give a notification to AI model that your timing is up, your timing is going to up, okay, like within 20 seconds then after 5 seconds it will notify again that you have only 15 seconds after 5 seconds it will notify again you have only 10 seconds after 5 will it will be notified again only 5 seconds this will be going on...  So it will be dynamic, it is not undynamic, it will be dynamic...Like, if AI models have, if user give 20 minutes, then yeah, it will notify last five minutes, that you have only five minutes left. Then you have only 4 minutes left, 3 minutes left, or 1 minute left, 30 second left, 15 seconds left, 5 seconds left, and boom...
+
+
+3)  Limited total time, but unlimited move time. So if user select that only 30 minutes, whatever happened will happen in under 30 minutes, even the chase game didn't end...Like no winds, no loose, no draw...And who will win?Yes, whoever takes the pieces of opponents more. You can select 30 minutes, 20 minutes, 5 minutes, 10 minutes, 1 hour, 2 hour, 5 hour, etc
+
+
+4) Finally, limited total time and also limited move time. So user can select that whatever happened will happen under 30 minute one hour ETC. Five minute tainment and also give limited move time. And yes, limited move time cannot be greater than one fourth of  total time.
+
+
+5) But the thing is, when the game will begin, user can dynamically change these things, like if user select limited total time and also limited move time, user can change the limit, like 30 minutes to one hour or five minutes, 10 minutes, it is sees. When user will change the thing, AI will be notified about that too. Both AI model will be notified about that 2, or even human will be notified about that too. And also if also user can change the whole rule, like user previously gives total limited time, total move time, limited move time, limited total time, user can make it limited total time, but unlimited move time. So user can select in that way...Chains in that way in the game and both AI model will be notified about that...
+
+
+So I hope you understand the project. This is the project of agentic AI chess gaming. To charge the. To judge the AI models intelligent, that how this LLM are intelligent. So we can judge them. So we will let them play. Yes, of course. They shouldn't be, or they are not allowed to change the core game logic or core game rule. They cannot hack the chess game logic. They will only be able to give the move. They cannot change the code like, okay, I am losing, but I want to win.
+
+So what can I do? No, AI agent will not cheating like I give a mistake, I give a mistake, but well, no problem I will change the whole code inner code of this chase four agent than I previously moved this piece here to there. Now it will be another way automatically null notice no AI agent cannot cheat so there should be a hard rule for that...There should be a blocking system that will block AI agent to cheat. This will be sandbox that AI agent cannot see the code inside.
+
+
+Also, AI agent, it is chase game for AI agents and everything AI will be notified and it will understand the context. Well, another thing point if it is human versus AI agent, then human will have the option to undo. Human will have the option to undo. Human can undo any time, like several times. Like it can go back five move, like it gives three wrong move again and again it can also undo all the move. But AI agent will not be able to undo any move.
+
+If it is AI model versus AI model, then no AI model can undo anything. When human versus AI model will happen, only then AI model can undo. And yes, wrong move, it is 100% prohibited, and also AI agent or human will not be able to do a wrong move.
+
+
+Now talking about Google Collab, I will run AI model from a Google Collab notebook, and it will provide me a cloudflare or any type of link. Then I will copy and paste the link in somewhere no API key system, no AI model choosing system, just a link. I can paste the link and AI model will be active.It can be harder to understand that for you, but I keep, but I give a link for... https://github.com/boss-defender/Colab-Crush.git
+This collab crash has that system. It can detect the color blink and use the model directly from there, and also it has rezoning effort choosing system, it can choose the reasoning effort. Yes, I hope you understand the project and you should work on. You should work on and make it perfect and yes, of course...It will open in a default web browser. When I will run it, it will open in a default web browser. And in browser, I can see everything. Like when AI model versus AI model will happen, I will see all the AI model is giving the move.
+
+
+Also it should be modern, polished, premium vive, not too dark, not too white, it will be like polish...
+I also keep ChessBoardImage.png in Extra folder
+and also don't forget to read Rule.md in Extra folder .
+
+read  :
+prompt1.md , prompt2.md , prompt_rule.md , Rule.md , ins.txt  . before begin or you are middle of development.
+now work on
+
+finally when you done, test everything, ask user for literall google colab link or api keys from token harbor , to test
+or use /omarchy skill , to collect token harbor api key from omarchy linux , I use that api key : ~/.claude/settings.json, you can see here , don't modify that file.
+use api key and model only to test .
+
+double check everything before final and then ask user for permission to upload ( or update if already repo exist )  both github repo asrafulshaheed-oss and boss-defender
+
+> keep index.html in ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/ directory , so
+  that I can just click and open it and even host it in github.  then update github repo both .

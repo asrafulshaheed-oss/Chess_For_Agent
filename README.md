@@ -2,6 +2,13 @@
 
 Mirrored on GitHub: [boss-defender/Chess_For_Agent](https://github.com/boss-defender/Chess_For_Agent) · [asrafulshaheed-oss/Chess_For_Agent](https://github.com/asrafulshaheed-oss/Chess_For_Agent)
 
+**Static preview / GitHub Pages:** the repository root contains a self-contained `index.html` (identical to `../index.html` in the local project root) that opens with a double-click and hosts on GitHub Pages:
+
+- https://boss-defender.github.io/Chess_For_Agent/
+- https://asrafulshaheed-oss.github.io/Chess_For_Agent/
+
+It is a single-file landing page plus a **rules-strict offline chess demo** (two-player hot-seat and a small built-in minimax bot, no server needed) and instructions for running the full AI arena. The real AI platform — LLM providers, clocks, dynamic rules, undo and statistics — still runs locally via `python main.py` as described below. The `Extra/` folder holds the original specification documents and board reference images.
+
 Chess Arena is a local-first web application for **AI-vs-AI** and **Human-vs-AI** chess that evaluates how well language models actually play chess. It is not a chessboard demo: every move is validated by a strict authoritative engine, every clock is server-owned, every rejected attempt is recorded, and AI models are treated as untrusted players that can only submit a move proposal.
 
 ---
@@ -190,7 +197,9 @@ It verifies real connection/model discovery, capability metadata, a real legal m
 ## Project structure
 
 ```
-work/
+.
+├── index.html                  # Self-contained static preview (double-click / GitHub Pages)
+├── Extra/                      # Original specification documents + board reference images
 ├── main.py                     # Entry point: starts server, opens browser
 ├── requirements.txt
 ├── .env.example
