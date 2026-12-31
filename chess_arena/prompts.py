@@ -376,6 +376,8 @@ def build_turn_prompt(context: dict[str, Any]) -> str:
     lines.append(f"EN PASSANT TARGET: {en_passant if en_passant else 'none'}")
     lines.append(f"HALF-MOVE CLOCK: {halfmove}")
     lines.append(f"FULL MOVE NUMBER: {fullmove}")
+    if context.get("current_move_number") is not None:
+        lines.append(f"NEXT CHESS MOVE NUMBER (accounts for skipped turns): {context.get('current_move_number')}")
     lines.append(f"BOARD HASH: {board_hash}")
     lines.append(f"GAME STATUS: {game_status}")
     if context.get("in_check"):

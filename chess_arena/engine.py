@@ -334,6 +334,7 @@ class ChessEngine:
         warnings: list[str] | None = None,
         timestamp: float = 0.0,
         ply: int | None = None,
+        move_number: int | None = None,
     ) -> MoveRecord:
         """Validate and apply one legal move; returns its immutable record.
 
@@ -347,7 +348,7 @@ class ChessEngine:
             raise ValueError(f"refusing to apply illegal move {uci}")
         fen_before = self.board.fen()
         mover = self.turn()
-        move_number = int(self.board.fullmove_number)
+        move_number_value = int(move_number) if move_number is not None else int(self.board.fullmove_number)
         san = self.board.san(move)
         captured_piece = self._captured_piece(move)
         self.board.push(move)
@@ -373,7 +374,7 @@ class ChessEngine:
             turn_id=turn_id,
             warnings=list(warnings or []),
             timestamp=timestamp,
-            move_number=move_number,
+            move_number=move_number_value,
             from_square=uci[:2],
             to_square=uci[2:4],
             promotion=uci[4] if len(uci) > 4 else None,
@@ -535,6 +536,42 @@ class ChessEngine:
             else:
                 result = "1/2-1/2"
         game.headers["Result"] = result
+        # Under the custom timeout-skip rule a player may move twice in a row
+        # (opponent skipped) or a move may be absent.  Standard python-chess
+        # variation writing would silently mislabel the side of later moves,
+        # so use explicit move-number/colour movetext in that case while still
+        # emitting ONLY genuinely accepted moves (never a fake skip move).
+        standard_alternation = all(
+            rec.color == ("white" if idx % 2 == 0 else "black")
+            for idx, rec in enumerate(records)
+        )
+        if not standard_alternation:
+            header_lines = [
+                f'[Event "{game.headers["Event"]}"]',
+                f'[Site "{game.headers["Site"]}"]',
+                f'[Date "{game.headers["Date"]}"]',
+                f'[White "{game.headers["White"]}"]',
+                f'[Black "{game.headers["Black"]}"]',
+            ]
+            if self._initial_fen != STARTING_FEN:
+                header_lines.append(f'[SetUp "1"]')
+                header_lines.append(f'[FEN "{self._initial_fen}"]')
+            header_lines.append(f'[Result "{result}"]')
+            tokens: list[str] = []
+            prev: MoveRecord | None = None
+            for rec in records:
+                num = rec.move_number or 1
+                if rec.color == "white":
+                    tokens.append(f"{num}. {rec.san}")
+                elif prev is not None and prev.color == "white" and (prev.move_number or 1) == num:
+                    tokens.append(rec.san)
+                else:
+                    tokens.append(f"{num}... {rec.san}")
+                if rec.comment:
+                    tokens.append("{" + rec.comment.replace("}", ")") + "}")
+                prev = rec
+            tokens.append(result)
+            return "\n".join(header_lines) + "\n\n" + " ".join(tokens) + "\n"
         node: chess.pgn.GameNode = game
         for rec in records:
             move = chess.Move.from_uci(rec.uci)

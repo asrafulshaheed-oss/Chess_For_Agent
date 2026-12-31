@@ -1376,21 +1376,37 @@ function renderHistory() {
     header.className = "move-row header";
     header.innerHTML = '<div></div><div>White</div><div>Black</div>';
     container.appendChild(header);
-    const rows = Math.ceil(history.length / 2);
-    for (let i = 0; i < rows; i++) {
+    // Group by actual move_number + side so timeout-skipped half-moves leave
+    // the correct column empty instead of shifting later moves into it.
+    const rowsMap = new Map();
+    history.forEach((rec, idx) => {
+      const mn = rec.move_number || (Math.floor(idx / 2) + 1);
+      if (!rowsMap.has(mn)) rowsMap.set(mn, { num: mn, white: null, black: null });
+      const rowData = rowsMap.get(mn);
+      const side = (rec.side || rec.color) === "white" ? "white" : "black";
+      if (!rowData[side]) rowData[side] = rec;
+      else {
+        let n = mn + 1;
+        while (rowsMap.has(n) && rowsMap.get(n)[side]) n++;
+        if (!rowsMap.has(n)) rowsMap.set(n, { num: n, white: null, black: null });
+        rowsMap.get(n)[side] = rec;
+      }
+    });
+    const rowsData = [...rowsMap.values()].sort((a, b) => a.num - b.num);
+    for (const rowData of rowsData) {
       const row = document.createElement("div");
       row.className = "move-row";
       const num = document.createElement("div");
       num.className = "move-num";
-      num.textContent = String(i + 1);
+      num.textContent = String(rowData.num);
       row.appendChild(num);
-      for (let c = 0; c < 2; c++) {
-        const rec = history[i * 2 + c];
+      for (const key of ["white", "black"]) {
+        const rec = rowData[key];
         const cell = document.createElement("div");
         if (!rec) {
           cell.className = "move-cell empty";
         } else {
-          cell.className = "move-cell" + (i * 2 + c === history.length - 1 ? " last" : "");
+          cell.className = "move-cell" + (rec === history[history.length - 1] ? " last" : "");
           const san = document.createElement("span");
           san.textContent = rec.san;
           cell.appendChild(san);
@@ -2312,6 +2328,7 @@ function handleEvent(ev) {
   const d = ev.data || {};
   switch (ev.type) {
     case "time_warning":
+      if (d.warnings_enabled === false || (localOptions && localOptions.time_warnings === false)) break;
       toast(d.message || "Time warning", "warn", 5000);
       break;
     case "move_rejected":

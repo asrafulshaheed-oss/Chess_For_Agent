@@ -234,6 +234,12 @@ class GameController:
         # skips (timeout rule).  Used to recompute the expected FEN after every
         # accepted move and during restore/tamper verification.
         self.position_log: list[dict[str, Any]] = []
+        # Chess-history full-move number, advanced after Black completes a
+        # turn (move or timeout skip).  Kept separate from python-chess FEN
+        # fullmove_number so a skipped Black turn still makes White's next
+        # move move N+1 (fet4 §2.5).
+        self.current_move_number: int = 1
+        self._last_rejected_move: dict[str, str] = {}
         self.halted = False
         self.tamper_reason: str | None = None
 
@@ -292,6 +298,19 @@ class GameController:
     @staticmethod
     def _side_title(side: str) -> str:
         return "White" if side == "white" else "Black"
+
+    @staticmethod
+    def _move_number_from_position_log(log: list[dict[str, Any]]) -> int:
+        """Derive the next chess move number from accepted moves + skip events."""
+        number = 1
+        for item in log or []:
+            kind = item.get("kind")
+            side = str(item.get("color") or item.get("side") or "")
+            if kind == "move" and side == "black":
+                number += 1
+            elif kind == "skip" and side == "black":
+                number += 1
+        return number
 
     @staticmethod
     def _parse_optional_timeout(name: str, raw: Any) -> float | None:
@@ -937,6 +956,7 @@ class GameController:
             "timeout_counts": dict(self.timeout_count),
             "timeout_events": [dict(e) for e in self.timeout_events[-50:]],
             "position_log": [dict(item) for item in self.position_log],
+            "current_move_number": self.current_move_number,
             "reasoning_changes": [dict(r) for r in self.reasoning_changes[-50:]],
             "halted": self.halted,
             "tamper_reason": self.tamper_reason,
@@ -1134,6 +1154,8 @@ class GameController:
             self.clocks = ClockManager(total_limit=total, move_limit=move, clock=self._clock_fn)
             self.history = []
             self.position_log = []
+            self.current_move_number = 1
+            self._last_rejected_move = {}
             self.state_version = 0
             self.timeout_count = {"white": 0, "black": 0}
             self.timeout_events = []
@@ -1587,6 +1609,8 @@ class GameController:
                 if not (item.get("kind") == "move" and int(item.get("ply") or 0) >= cut_ply)
             ]
             self.position_log = new_log
+            self.current_move_number = self._move_number_from_position_log(new_log)
+            self._last_rejected_move = {}
             self.engine.rebuild_from_position_log(new_log)
             self.history = new_history
             self._bump_state_version_locked()
@@ -2146,21 +2170,10 @@ class GameController:
             if msg is None:
                 raise GameError("Message is empty.", code="invalid_config", status=422)
             self._persist_state_locked()
-            if self.state == "running" and self._is_ai(self.active_side):
-                if self.active_request is not None and self.active_request.task is not None and not self.active_request.task.done():
-                    self._cancel_reason = "chat"
-                    self._resubmit_notice = f'new message from Human: "{msg["text"]}"'
-                    self._emit(
-                        "request_cancelled",
-                        {
-                            "side": self.active_side,
-                            "reason": "chat",
-                            "request_id": self.active_request.request_id,
-                            "turn_id": self.turn_id,
-                        },
-                        broadcast=False,
-                    )
-                    self.active_request.task.cancel()
+            # Table talk is delivered with the next turn context.  It never
+            # cancels or restarts an in-flight generation: the prompt context is
+            # frozen from turn start until a move arrives or the deadline cuts
+            # it off (see new1.md / new.md).
             return self.get_state()
 
     # ============================================================ reviews & match memory
@@ -2460,8 +2473,8 @@ class GameController:
             #    warning threshold NEVER cancels/resubmits the active request
             #    and NEVER injects a clock message into the model context.
             warnings = self.clocks.poll(side, t)
+            warnings_enabled = bool(self.options.get("time_warnings", True))
             if warnings:
-                warnings_enabled = bool(self.options.get("time_warnings", True))
                 for w in warnings:
                     limit_value = self.clocks.move_limit if w.channel == "move" else self.clocks.total_limit
                     payload = {
@@ -2472,8 +2485,9 @@ class GameController:
                         "limit_seconds": limit_value,
                         "side": side,
                         "active_side": side,
-                        "move_number": self.engine.fullmove_number(),
+                        "move_number": self.current_move_number,
                         "match_id": self.match_id,
+                        "warnings_enabled": warnings_enabled,
                         "event_id": (
                             f"{self.match_id}:warn:{w.channel}:"
                             f"{self.turn_counter if w.channel == 'move' else 0}:"
@@ -2570,7 +2584,7 @@ class GameController:
             return
         elapsed = max(0.0, float(self.clocks.elapsed_move(t)))
         move_limit = float(self.clocks.move_limit) if self.clocks.move_limit is not None else None
-        move_no = int(self.engine.fullmove_number())
+        move_no = int(self.current_move_number)
         timeout_no = int(self.timeout_count.get(side, 0)) + 1
         self.timeout_count[side] = timeout_no
         self.stats.for_side(side).record_timeout()
@@ -2598,6 +2612,10 @@ class GameController:
         # ---- trusted engine transition: skip turn without a chess move ----
         self.engine.skip_turn(side)
         next_side = other_color(side)
+        # A completed Black half-move slot (even skipped) advances the chess
+        # move number, so White's next actual move is N+1.
+        if side == "black":
+            self.current_move_number += 1
         self.active_side = next_side
         self.turn_counter += 1
         self.turn_id = f"t{self.turn_counter}"
@@ -2648,6 +2666,9 @@ class GameController:
         player_cfg = self.configs.get(side)
         player_type = "human" if player_cfg is not None and player_cfg.kind == "human" else "ai"
         reason_text = forced_reason or "No valid legal move was submitted before the deadline."
+        if last_illegal_move is None:
+            last_illegal_move = self._last_rejected_move.get(side)
+        self._last_rejected_move.pop(side, None)
         payload: dict[str, Any] = {
             "event": "MOVE_TIMEOUT",
             "type": "MOVE_TIMEOUT",
@@ -2922,6 +2943,7 @@ class GameController:
             )
             raise GameError(f"Illegal move {uci}", code="illegal_move", status=400)
         move_duration_ms = round(max(0.0, float(self.clocks.elapsed_move())) * 1000.0, 3)
+        chess_move_number = int(self.current_move_number)
         record = self.engine.apply_move(
             move,
             actor=actor,
@@ -2932,7 +2954,11 @@ class GameController:
             warnings=warnings,
             timestamp=time.time(),
             ply=len(self.history) + 1,
+            move_number=chess_move_number,
         )
+        if side == "black":
+            self.current_move_number += 1
+        self._last_rejected_move.pop(side, None)
         record.match_id = self.match_id
         record.move_id = f"{self.match_id}-m{len(self.history) + 1}"
         record.board_version_before = self.state_version
@@ -3212,6 +3238,7 @@ class GameController:
             state_version=self.state_version,
             snapshot_timestamp=snapshot_ts,
             event_seq=self.event_seq,
+            current_move_number=self.current_move_number,
             player_identity=self._player_public(side),
             player_name=self._player_name(side),
             model=cfg_side.model if cfg_side is not None else "",
@@ -3294,6 +3321,8 @@ class GameController:
             "last_accepted_move_by_black": context.get("last_accepted_move_by_black"),
             "recent_moves": context.get("recent_moves"),
             "chess_history_count": len(self.history),
+            "chess_history_seq": len(self.history),
+            "current_move_number": self.current_move_number,
             "event_history_seq": self.event_seq,
             "timeout_count": context.get("timeout_count"),
             "timeout_events": context.get("pending_timeout_events") or (context.get("timeout_events") or [])[-4:],
@@ -3475,19 +3504,15 @@ class GameController:
                         self.active_request = None
                     reason = self._cancel_reason
                     if (
-                        reason in ("warning", "rule_change", "swap", "chat")
+                        reason in ("rule_change", "swap")
                         and self.state == "running"
                         and self.turn_id == turn_id
                         and self.active_side == side
                     ):
                         resubmit = True
                         resubmit_notice = self._resubmit_notice or (
-                            "time warning"
-                            if reason == "warning"
-                            else "player configuration changed mid-match"
+                            "player configuration changed mid-match"
                             if reason == "swap"
-                            else "new table talk message"
-                            if reason == "chat"
                             else "clock/rule change"
                         )
                         self.stats.for_side(side).record_retry()
@@ -3543,6 +3568,7 @@ class GameController:
                             "board_hash": context.get("board_hash"),
                             "snapshot_id": f"{self.match_id}:{turn_id}:{request_state_version}",
                             "chess_history_count": len(self.history),
+                            "chess_history_seq": len(self.history),
                             "event_history_seq": self.event_seq,
                             "timeout_notices_included": bool(
                                 context.get("pending_timeout_events") or context.get("timeout_notices")
@@ -3697,6 +3723,7 @@ class GameController:
                         "board_hash": context.get("board_hash"),
                         "snapshot_id": f"{self.match_id}:{turn_id}:{request_state_version}",
                         "chess_history_count": len(self.history),
+                        "chess_history_seq": len(self.history),
                         "event_history_seq": self.event_seq,
                         "timeout_notices_included": bool(
                             context.get("pending_timeout_events") or context.get("timeout_notices")
@@ -3810,6 +3837,7 @@ class GameController:
                     )
                     previous_error = parsed.error or "invalid response"
                     previous_move = parsed.raw_excerpt[:200]
+                    self._last_rejected_move[side] = (parsed.move_uci or parsed.raw_excerpt or "")[:80]
                     resubmit_notice = None
                     budget_now = self._remaining_budget(self._clock_fn())
                     if budget_now is not None and budget_now <= 0.05:
@@ -3834,6 +3862,19 @@ class GameController:
                     delay = 0.0
                 else:
                     if parsed.chat:
+                        if getattr(parsed, "chat_truncated", False):
+                            self._emit(
+                                "COMMENT_TRUNCATED",
+                                {
+                                    "event": "COMMENT_TRUNCATED",
+                                    "player": side,
+                                    "side": side,
+                                    "max_words": MAX_CHAT_WORDS,
+                                    "text": parsed.chat,
+                                    "timestamp": self._iso_now(),
+                                },
+                                broadcast=False,
+                            )
                         self._record_chat_locked(side, parsed.chat, actor="ai")
                     move = chess.Move.from_uci(parsed.move_uci or "")
                     effective_effort = cfg.reasoning_effort
@@ -4440,6 +4481,8 @@ class GameController:
                     for rec in records
                 ]
             self.position_log = position_log
+            self.current_move_number = self._move_number_from_position_log(position_log)
+            self._last_rejected_move = {}
             self.engine = ChessEngine()
             try:
                 if position_log:

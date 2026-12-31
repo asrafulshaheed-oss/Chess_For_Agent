@@ -325,7 +325,9 @@ def move_summary(record: Any) -> dict[str, Any] | None:
         return None
     fen_before = str(getattr(record, "fen_before", "") or "")
     parts = fen_before.split()
-    move_number = int(parts[5]) if len(parts) > 5 and parts[5].isdigit() else 0
+    fen_move_number = int(parts[5]) if len(parts) > 5 and parts[5].isdigit() else 0
+    recorded_move_number = int(getattr(record, "move_number", 0) or 0)
+    move_number = recorded_move_number or fen_move_number
     uci = str(getattr(record, "uci", "") or "")
     return {
         "color": getattr(record, "color", ""),

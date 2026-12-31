@@ -13,7 +13,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-254c3c?style=flat-square&logo=python&logoColor=white">
   <img alt="Engine" src="https://img.shields.io/badge/Engine-python--chess-254c3c?style=flat-square">
   <img alt="Backend" src="https://img.shields.io/badge/Backend-FastAPI-254c3c?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-224%20passed-c9a86a?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-227%20passed-c9a86a?style=flat-square">
 </p>
 
 A local-first chess arena for **AI vs AI** and **Human vs AI** evaluation. Strict engine-validated moves, honest reasoning-effort detection, four clock modes with **move-timeout turn skipping** (a timeout never declares a winner), live rule changes, mid-game model swapping, live reasoning changes, honest thinking/activity streams, optional table talk, final AI reviews, hierarchical persistent match memory, hash-chained move audit/tamper detection, and a premium board.
@@ -32,7 +32,7 @@ A local-first chess arena for **AI vs AI** and **Human vs AI** evaluation. Stric
 | Works on | `file://`, GitHub Pages, any static host | `http://127.0.0.1:8000` |
 | Best for | Instant play, sharing, GitHub Pages | Local providers with strict CORS, API/automation |
 
-> Both share the same rules engine, visual language, animations and features.
+> Both share the same rules engine, **Verdant Court** emerald/gold visual language, animations and features.
 
 ---
 
@@ -253,16 +253,18 @@ Available in both apps through **⇄ Swap Model**:
 
 ```bash
 cd work
-.venv/bin/python -m pytest -q          # 224 passed, 2 skipped
+.venv/bin/python -m pytest -q          # 227 passed, 2 skipped (229 collected)
 ```
 
-The suite covers chess rules, parsing (including optional chat), all four clock modes with a controllable fake clock, provider adapters against mocked HTTP transports, mid-game swaps, table talk, final reviews, hierarchical persistent match memory (100+ matches, CRUD/export), live reasoning-effort changes including in-flight cancel/resubmit and session `REASONING_CHANGE` logging, move-timeout turn skipping (AI and human, repeated, total-time separation, prompt notices, en passant, delayed stale responses), strict legal move acceptance, anti-cheat HTTP 403/`CHEAT_ATTEMPT`/move audit hash chain/tamper halt/restore refusal, provider failure resilience, game modes, and REST/WebSocket APIs. The `Timeout & Anti-Cheat` bugfix matrix lives in `tests/test_bugfix_anticheat.py` (21 tests). Browser smoke tests with headless Chrome verify the single-file app offline demo, live AI matches, thinking stream, swap flow, chat, live reasoning changes, match memory, final reviews, clocks and win/loss/draw animations; a full-app smoke test drives the Python-backed UI against a mock provider.
+The suite covers chess rules, parsing (including optional chat), all four clock modes with a controllable fake clock, provider adapters against mocked HTTP transports, mid-game swaps, table talk, final reviews, hierarchical persistent match memory (100+ matches, CRUD/export), live reasoning-effort changes including in-flight cancel/resubmit and session `REASONING_CHANGE` logging, move-timeout turn skipping (AI and human, repeated, total-time separation, prompt notices, en passant, delayed stale responses), strict legal move acceptance, anti-cheat HTTP 403/`CHEAT_ATTEMPT`/move audit hash chain/tamper halt/restore refusal, provider failure resilience, game modes, and REST/WebSocket APIs. The `Timeout & Anti-Cheat` bugfix matrix lives in `tests/test_bugfix_anticheat.py` (25 tests); timeout-skip move numbering, frozen-chat context and illegal+timeout notice regressions live in `tests/test_regressions_extra.py`. Browser smoke tests with headless Chrome verify the single-file app offline demo, live AI matches, thinking stream, swap flow, chat, live reasoning changes, match memory, final reviews, clocks and win/loss/draw animations; a full-app smoke test drives the Python-backed UI against a mock provider.
 
 **Real Token Harbor test** (opt-in; uses `TOKENHARBOR_API_KEY` or read-only `~/.claude/settings.json`, never printed):
 
 ```bash
 CHESS_ARENA_REAL_TEST=1 .venv/bin/python -m pytest tests/test_real_tokenharbor.py -s
 ```
+
+Verified live with `deepseek-v4.1-flash:free`: connection + model discovery (105 models), provider-metadata reasoning capabilities (`low/medium/high/xhigh`, default `xhigh`), legal move submission, and a 2-ply AI-vs-AI game. The root static app was also verified live in headless Chrome with the same model (4 plies, commentary, clocks, context inspector, thinking panel, zero console errors).
 
 </details>
 
@@ -287,14 +289,15 @@ CHESS_ARENA_REAL_TEST=1 .venv/bin/python -m pytest tests/test_real_tokenharbor.p
 │   ├── security.py             # control-action authorization
 │   ├── storage.py              # atomic state + append-only audit + match history
 │   ├── evaluation.py           # per-player statistics
+│   ├── context_builder.py      # full-board snapshot + turn context + dual history context
 │   ├── game.py                 # GameController (turns, AI, undo, swap, chat, reviews, memory)
 │   ├── server.py               # FastAPI REST + WebSocket + static
 │   └── providers/              # base, openai_compat, colab, ollama, lmstudio, registry
 ├── web/
 │   ├── index.html
-│   ├── css/style.css
+│   ├── css/{style,tokens}.css     # tokens.css = Verdant Court theme tokens/overrides
 │   └── js/{api,pieces,board,app}.js
-├── tests/                      # pytest suite (224 passed, 2 opt-in skipped)
+├── tests/                      # pytest suite (227 passed, 2 opt-in skipped)
 └── .github/workflows/pages.yml # GitHub Pages deployment
 ```
 

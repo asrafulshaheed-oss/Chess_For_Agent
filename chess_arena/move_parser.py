@@ -71,6 +71,7 @@ class ParseResult:
     error: str | None = None
     error_kind: str | None = None  # empty | no_move | missing_move | bad_format | illegal
     extracted_via: str | None = None
+    chat_truncated: bool = False
     extra_keys: list[str] = field(default_factory=list)
     suspicious_keys: list[str] = field(default_factory=list)
     raw_excerpt: str = ""
@@ -82,6 +83,7 @@ class ParseResult:
             "san": self.san,
             "comment": self.comment,
             "chat": self.chat,
+            "chat_truncated": self.chat_truncated,
             "error": self.error,
             "error_kind": self.error_kind,
             "extracted_via": self.extracted_via,
@@ -208,6 +210,7 @@ def parse_model_move(text: Any, board: chess.Board) -> ParseResult:
     source: str | None = None
     comment = ""
     chat = ""
+    chat_raw = ""
     extra_keys: list[str] = []
     suspicious: list[str] = []
 
@@ -247,7 +250,8 @@ def parse_model_move(text: Any, board: chess.Board) -> ParseResult:
                 break
         for ck in CHAT_KEYS:
             if isinstance(chosen_dict.get(ck), str):
-                chat = clean_chat(chosen_dict[ck])
+                chat_raw = chosen_dict[ck]
+                chat = clean_chat(chat_raw)
                 break
         if candidate is None:
             return ParseResult(
@@ -275,7 +279,8 @@ def parse_model_move(text: Any, board: chess.Board) -> ParseResult:
                 if not chat:
                     for ck in CHAT_KEYS:
                         if isinstance(obj.get(ck), str):
-                            chat = clean_chat(obj[ck])
+                            chat_raw = obj[ck]
+                            chat = clean_chat(chat_raw)
                             break
                 extra_keys = [str(k) for k in obj.keys() if k not in ALLOWED_JSON_KEYS]
                 suspicious = [str(k) for k in obj.keys() if str(k).lower() in SUSPICIOUS_KEYS]
@@ -334,6 +339,7 @@ def parse_model_move(text: Any, board: chess.Board) -> ParseResult:
         san=board.san(move),
         comment=comment,
         chat=chat,
+        chat_truncated=bool(chat_raw and len(chat_raw.split()) > MAX_CHAT_WORDS),
         extracted_via=source,
         extra_keys=extra_keys,
         suspicious_keys=suspicious,
