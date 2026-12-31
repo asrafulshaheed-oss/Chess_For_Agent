@@ -1,0 +1,5 @@
+'/home/boss/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/Extra/ins.txt' previously I told my ai agent to work
+  on ins.txt , now it is half finished. your task is too analyze whole directory and work and complete the project. specially
+  might me tasks that are describing bottom of ins.txt, are still undone . however, take a look on everything first and work on
+
+  also read all files in Extra folder and also don't forget to read extra1.md and extra2.md
