@@ -13,7 +13,7 @@
   <img alt="Python" src="https://img.shields.io/badge/Python-3.10%2B-254c3c?style=flat-square&logo=python&logoColor=white">
   <img alt="Engine" src="https://img.shields.io/badge/Engine-python--chess-254c3c?style=flat-square">
   <img alt="Backend" src="https://img.shields.io/badge/Backend-FastAPI-254c3c?style=flat-square">
-  <img alt="Tests" src="https://img.shields.io/badge/Tests-204%20passed-c9a86a?style=flat-square">
+  <img alt="Tests" src="https://img.shields.io/badge/Tests-224%20passed-c9a86a?style=flat-square">
 </p>
 
 A local-first chess arena for **AI vs AI** and **Human vs AI** evaluation. Strict engine-validated moves, honest reasoning-effort detection, four clock modes with **move-timeout turn skipping** (a timeout never declares a winner), live rule changes, mid-game model swapping, live reasoning changes, honest thinking/activity streams, optional table talk, final AI reviews, hierarchical persistent match memory, hash-chained move audit/tamper detection, and a premium board.
@@ -93,6 +93,9 @@ The server starts at `http://127.0.0.1:8000` and opens your default browser.
 | **Live reasoning effort** | Change either AI's reasoning effort mid-match from the game screen; the in-flight request is cancelled and resubmitted with the new effort and both players are notified. |
 | **Elapsed time** | Always tracked and displayed, in unlimited and limited modes. |
 | **Win / loss / draw animations** | Crown celebration with confetti, loss emblem/shake, draw pulse/ring — over the board and in the result modal. |
+| **Full-board AI awareness** | Every AI request gets one validated atomic snapshot: FEN, 8×8 ASCII board, structured piece inventory (both colors, all 64 squares mapped), board hash, check state, castling/en passant/clocks, latest + last White/Black actual moves, exhaustive legal moves, timeout counters/notices, and one TURN TIME BUDGET block. Optional **AI Context Inspector** shows exactly what each AI received. |
+| **Dual histories** | Append-only hash-chained `logs/chess_history.jsonl` (accepted legal moves only) and `logs/event_history.jsonl` (timeouts, skipped turns, provider/model/API/reasoning/rule changes, cancellations, comments, game start/end); timeout notices mirrored to `logs/timeout_events.jsonl`; verified on resume with tamper halt/alert. |
+| **Human-only time warnings** | No mid-generation clock warnings are ever injected or used to cancel/resubmit AI. Spaced one-time UI milestones (5m/3m/1m/30s scaled; nothing below 30s) go to the human UI only; authoritative deadlines are enforced independently with hard `asyncio.wait_for` cancellation and stale-response rejection. |
 | **Anti-cheat by design** | AI's only mutation channel is `{move, comment}` via `/api/move`; strict UCI → legal-move membership → FEN-change check → validator-only `board.push`; all other mutation routes return 403 + `CHEAT_ATTEMPT`; hash-chained `logs/move_audit.jsonl` verified live and on resume (tamper halts and writes `progress/ALERT_TAMPER.md`); adapters are pure; secrets never enter prompts. |
 
 ---
@@ -250,7 +253,7 @@ Available in both apps through **⇄ Swap Model**:
 
 ```bash
 cd work
-.venv/bin/python -m pytest -q          # 204 passed, 2 skipped
+.venv/bin/python -m pytest -q          # 224 passed, 2 skipped
 ```
 
 The suite covers chess rules, parsing (including optional chat), all four clock modes with a controllable fake clock, provider adapters against mocked HTTP transports, mid-game swaps, table talk, final reviews, hierarchical persistent match memory (100+ matches, CRUD/export), live reasoning-effort changes including in-flight cancel/resubmit and session `REASONING_CHANGE` logging, move-timeout turn skipping (AI and human, repeated, total-time separation, prompt notices, en passant, delayed stale responses), strict legal move acceptance, anti-cheat HTTP 403/`CHEAT_ATTEMPT`/move audit hash chain/tamper halt/restore refusal, provider failure resilience, game modes, and REST/WebSocket APIs. The `Timeout & Anti-Cheat` bugfix matrix lives in `tests/test_bugfix_anticheat.py` (21 tests). Browser smoke tests with headless Chrome verify the single-file app offline demo, live AI matches, thinking stream, swap flow, chat, live reasoning changes, match memory, final reviews, clocks and win/loss/draw animations; a full-app smoke test drives the Python-backed UI against a mock provider.
@@ -291,7 +294,7 @@ CHESS_ARENA_REAL_TEST=1 .venv/bin/python -m pytest tests/test_real_tokenharbor.p
 │   ├── index.html
 │   ├── css/style.css
 │   └── js/{api,pieces,board,app}.js
-├── tests/                      # pytest suite (204 passed, 2 opt-in skipped)
+├── tests/                      # pytest suite (224 passed, 2 opt-in skipped)
 └── .github/workflows/pages.yml # GitHub Pages deployment
 ```
 

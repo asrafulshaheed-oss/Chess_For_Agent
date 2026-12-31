@@ -70,13 +70,30 @@ class MoveRecord:
     turn_id: str | None = None
     warnings: list[str] = field(default_factory=list)
     timestamp: float = 0.0
+    # Chess-history metadata (actual accepted legal moves only).
+    move_id: str = ""
+    match_id: str = ""
+    move_number: int = 0
+    from_square: str = ""
+    to_square: str = ""
+    promotion: str | None = None
+    board_version_before: int = 0
+    board_version_after: int = 0
+    duration_ms: float | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "ply": self.ply,
+            "move_id": self.move_id,
+            "match_id": self.match_id,
+            "move_number": self.move_number,
             "color": self.color,
+            "side": self.color,
             "uci": self.uci,
             "san": self.san,
+            "from": self.from_square or self.uci[:2],
+            "to": self.to_square or self.uci[2:4],
+            "promotion": self.promotion,
             "fen_before": self.fen_before,
             "fen_after": self.fen_after,
             "captured": self.captured,
@@ -86,9 +103,12 @@ class MoveRecord:
             "actor": self.actor,
             "comment": self.comment,
             "latency_ms": self.latency_ms,
+            "duration_ms": self.duration_ms,
             "reasoning_effort": self.reasoning_effort,
             "turn_id": self.turn_id,
             "warnings": list(self.warnings),
+            "previous_board_version": self.board_version_before,
+            "resulting_board_version": self.board_version_after,
             "timestamp": self.timestamp,
         }
 
@@ -327,6 +347,7 @@ class ChessEngine:
             raise ValueError(f"refusing to apply illegal move {uci}")
         fen_before = self.board.fen()
         mover = self.turn()
+        move_number = int(self.board.fullmove_number)
         san = self.board.san(move)
         captured_piece = self._captured_piece(move)
         self.board.push(move)
@@ -352,6 +373,10 @@ class ChessEngine:
             turn_id=turn_id,
             warnings=list(warnings or []),
             timestamp=timestamp,
+            move_number=move_number,
+            from_square=uci[:2],
+            to_square=uci[2:4],
+            promotion=uci[4] if len(uci) > 4 else None,
         )
         return record
 

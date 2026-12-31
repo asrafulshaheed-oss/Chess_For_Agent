@@ -482,6 +482,19 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
             "thinking_elapsed_s": state.get("thinking_elapsed_s"),
         }
 
+    @app.get("/api/game/context")
+    async def api_game_context():
+        """AI Context Inspector feed: exactly what each AI last received."""
+        state = ctrl.get_state(include_events=False)
+        return {
+            "ok": True,
+            "match_id": ctrl.match_id,
+            "ai_contexts": state.get("ai_contexts"),
+            "ai_context_history": state.get("ai_context_history", []),
+            "event_history": state.get("event_history", []),
+            "chess_history": state.get("chess_history", []),
+        }
+
     # --------------------------------------------------------- match memory API
     @app.get("/api/memory")
     async def api_memory_list(limit: int = 100, offset: int = 0):

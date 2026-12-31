@@ -339,6 +339,29 @@
               </div>
             </div>
 
+            <div class="panel context-panel" id="ai-context-panel">
+              <div class="panel-title chat-title">AI Context Inspector <span class="chat-limit">actual transmitted context</span>
+                <button id="btn-context-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="context-body">🔍 Open AI Context</button>
+              </div>
+              <div id="context-body" hidden>
+                <div class="segmented" role="group" aria-label="Which AI context">
+                  <button type="button" class="seg-btn active" id="ctx-side-white" data-ctx-side="white">White AI</button>
+                  <button type="button" class="seg-btn" id="ctx-side-black" data-ctx-side="black">Black AI</button>
+                </div>
+                <div id="context-summary" class="activity-note"></div>
+                <div class="activity-label">Board snapshot, moves, events &amp; clocks</div>
+                <pre id="context-fields" class="activity-stream" style="white-space:pre-wrap;max-height:230px;overflow:auto;margin:0"></pre>
+                <details open>
+                  <summary class="activity-label">Actual prompt transmitted (user message)</summary>
+                  <pre id="context-prompt" class="activity-stream" style="white-space:pre-wrap;max-height:280px;overflow:auto"></pre>
+                </details>
+                <details>
+                  <summary class="activity-label">System prompt transmitted</summary>
+                  <pre id="context-system" class="activity-stream" style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre>
+                </details>
+              </div>
+            </div>
+
             <div class="panel review-panel" id="review-panel" hidden>
               <div class="panel-title chat-title">Final Reviews <span class="chat-limit">after the game · AI reflections</span></div>
               <div class="review-messages" id="review-messages" aria-live="polite"></div>

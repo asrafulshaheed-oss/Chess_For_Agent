@@ -268,7 +268,8 @@ class OllamaProvider(BaseProvider):
                 body = (await resp.aread())[:2000].decode("utf-8", errors="replace")
                 raise error_from_status(resp.status_code, body, resp.headers)
             lines = resp.aiter_lines()
-            while True:
+            early_stop = False
+            while not early_stop:
                 now = loop()
                 if not got_progress:
                     remaining_wait = self.config.first_token_timeout - (now - started)
@@ -312,7 +313,10 @@ class OllamaProvider(BaseProvider):
                     parts.append(content)
                     chunks += 1
                     note_progress(True)
-                    req.emit_stream("content", content)
+                    if req.emit_stream("content", content):
+                        finish_reason = finish_reason or "early_move"
+                        early_stop = True
+                        break
                 if obj.get("done"):
                     finish_reason = obj.get("done_reason") if isinstance(obj.get("done_reason"), str) else "stop"
                     prompt_tokens = _int_or_none(obj.get("prompt_eval_count"))

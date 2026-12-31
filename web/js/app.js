@@ -26,6 +26,8 @@ let localTimer = null;
 
 let currentActivity = null;
 let activityOpen = false;
+let contextOpen = false;
+let contextSide = "white";
 let localOptions = {};
 let memoryMatches = [];
 let memorySelected = null;
@@ -1141,6 +1143,94 @@ function renderActivity() {
   if (showC) cEl.scrollTop = cEl.scrollHeight;
 }
 
+function ctxMoveText(mv) {
+  if (!mv) return "none (no accepted chess move yet)";
+  return `${mv.uci} (SAN: ${mv.san}) — move ${mv.move_number || "?"} · ${cap(mv.color || mv.side || "")}`;
+}
+
+function renderContextInspector() {
+  const panel = $("ai-context-panel");
+  if (!panel) return;
+  panel.hidden = !state;
+  if (!state) return;
+  const body = $("context-body");
+  const toggle = $("btn-context-toggle");
+  if (body) body.hidden = !contextOpen;
+  if (toggle) {
+    toggle.setAttribute("aria-expanded", String(contextOpen));
+    toggle.textContent = contextOpen ? "🔍 Hide AI Context" : "🔍 Open AI Context";
+  }
+  if (!contextOpen) return;
+  const player = (state.players && state.players[contextSide]) || null;
+  const summary = $("context-summary");
+  const fields = $("context-fields");
+  const promptEl = $("context-prompt");
+  const sysEl = $("context-system");
+  if (player && player.kind === "human") {
+    summary.textContent = `${cap(contextSide)} is Human — no AI prompt is sent for this side.`;
+    fields.textContent = ""; promptEl.textContent = ""; sysEl.textContent = "";
+    return;
+  }
+  const ctx = state.ai_contexts && state.ai_contexts[contextSide];
+  if (!ctx) {
+    summary.textContent = `${cap(contextSide)} AI has not received a request yet in this match.`;
+    fields.textContent = ""; promptEl.textContent = ""; sysEl.textContent = "";
+    return;
+  }
+  summary.textContent = `${cap(contextSide)} · ${ctx.model || "?"} (${ctx.provider || "?"}) · turn ${ctx.turn_id || "?"} · board version ${ctx.board_state_version ?? "?"} · snapshot ${ctx.snapshot_timestamp || "?"}`;
+  const lines = [];
+  lines.push(`ACTIVE PLAYER: ${ctx.active_player || "?"} · SIDE TO MOVE: ${ctx.side_to_move || "?"}`);
+  lines.push(`MATCH: ${ctx.match_id || "?"} · TURN ID: ${ctx.turn_id || "?"} · BOARD STATE VERSION: ${ctx.board_state_version ?? "?"} · SNAPSHOT ID: ${ctx.snapshot_id || "?"}`);
+  lines.push(`REASONING EFFORT: ${ctx.reasoning_effort || "auto"} · LEGAL MOVES: ${(ctx.legal_moves || []).length}`);
+  lines.push(`REMAINING MOVE TIME: ${ctx.remaining_move == null ? "unlimited" : ctx.remaining_move + "s"} · REMAINING TOTAL TIME: ${ctx.remaining_total == null ? "unlimited" : ctx.remaining_total + "s"}`);
+  lines.push("");
+  lines.push(`FEN: ${ctx.fen}`);
+  lines.push(`BOARD HASH: ${ctx.board_hash}`);
+  lines.push("");
+  lines.push("ASCII BOARD:");
+  lines.push(ctx.ascii_board || "");
+  lines.push("");
+  lines.push("STRUCTURED PIECE MAPPING:");
+  lines.push(JSON.stringify(ctx.pieces || {}, null, 2));
+  lines.push("");
+  lines.push("SQUARE MAP (64 squares):");
+  const sq = ctx.square_map || {};
+  const items = Object.keys(sq).map((k) => `${k}=${sq[k]}`);
+  for (let i = 0; i < items.length; i += 8) lines.push("  " + items.slice(i, i + 8).join(", "));
+  lines.push("");
+  lines.push(`IN CHECK: ${JSON.stringify(ctx.in_check || {})} · STATUS: ${ctx.game_status || "?"}`);
+  lines.push(`CASTLING: ${ctx.castling_xfen || "-"} · EN PASSANT: ${ctx.en_passant || "none"} · HALF-MOVE: ${ctx.halfmove_clock} · FULLMOVE: ${ctx.fullmove_number}`);
+  lines.push("");
+  lines.push(`LATEST ACCEPTED CHESS MOVE: ${ctxMoveText(ctx.latest_move)}`);
+  lines.push(`LAST MOVE BY WHITE: ${ctxMoveText(ctx.last_accepted_move_by_white)}`);
+  lines.push(`LAST MOVE BY BLACK: ${ctxMoveText(ctx.last_accepted_move_by_black)}`);
+  lines.push(`YOUR LAST CHESS MOVE: ${ctxMoveText(ctx.previous_move_by_current_player)}`);
+  lines.push(`OPPONENT LAST CHESS MOVE: ${ctxMoveText(ctx.previous_move_by_opponent)}`);
+  lines.push("");
+  lines.push(`RECENT CHESS HISTORY (SAN): ${((ctx.recent_moves || []).map((m) => m.san).join(" ")) || "(none)"}`);
+  lines.push("");
+  lines.push(`TIMEOUT COUNTS: ${JSON.stringify(ctx.timeout_count || {})}`);
+  const tEvents = (ctx.timeout_events && ctx.timeout_events.length) ? ctx.timeout_events : (state.timeout_events || []).slice(-5);
+  lines.push("TIMEOUT / SKIP EVENTS:");
+  if (tEvents.length) {
+    for (const ev of tEvents) {
+      const data = ev.data && typeof ev.data === "object" ? ev.data : ev;
+      lines.push(`  - ${data.event || data.event_type || "timeout"} · ${data.player || data.side || "?"} · move ${data.move_number ?? "?"} · skipped · no chess move · count ${data.timeout_count_for_player ?? data.timeout_count_for_side ?? "?"}`);
+    }
+  } else lines.push("  (none)");
+  lines.push("");
+  lines.push(`LEGAL MOVES (UCI, ${(ctx.legal_moves || []).length}): ${(ctx.legal_moves || []).join(" ") || "(none)"}`);
+  lines.push("");
+  lines.push("RECENT APPLICATION EVENT HISTORY:");
+  const eventHist = state.event_history || [];
+  for (const ev of eventHist.slice(-12)) lines.push(`  - ${ev.event_type} · ${ev.side || ev.player || ""} · ${ev.reason || ""}`);
+  lines.push("");
+  lines.push(`CHESS HISTORY: ${(state.chess_history || []).length} accepted move(s) · EVENT HISTORY: ${eventHist.length} event(s)`);
+  fields.textContent = lines.join("\n");
+  promptEl.textContent = ctx.user_prompt || "";
+  sysEl.textContent = ctx.system_prompt || "";
+}
+
 function renderClocks(c) {
   const totalCard = $("total-clock-card");
   const moveCard = $("move-clock-card");
@@ -2005,6 +2095,7 @@ function renderGamePanels() {
   renderChat();
   renderReviews();
   renderActivity();
+  renderContextInspector();
   updateChatCounter();
   renderTabs();
 }
@@ -2408,6 +2499,16 @@ function bindGameButtons() {
     activityOpen = !activityOpen;
     renderActivity();
   });
+  const ctxToggle = $("btn-context-toggle");
+  if (ctxToggle) ctxToggle.addEventListener("click", () => {
+    contextOpen = !contextOpen;
+    renderContextInspector();
+  });
+  document.querySelectorAll("[data-ctx-side]").forEach((btn) => btn.addEventListener("click", () => {
+    contextSide = btn.dataset.ctxSide === "black" ? "black" : "white";
+    document.querySelectorAll("[data-ctx-side]").forEach((b) => b.classList.toggle("active", b.dataset.ctxSide === contextSide));
+    renderContextInspector();
+  }));
 
   $("btn-undo").addEventListener("click", async () => {
     try {

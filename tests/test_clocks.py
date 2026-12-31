@@ -6,30 +6,51 @@ import pytest
 from chess_arena.clocks import (
     ClockConfigError,
     ClockManager,
+    TimeWarningScheduler,
     format_duration,
+    get_warning_thresholds,
     validate_clock_config,
     warning_thresholds,
 )
 from conftest import FakeClock
 
 
-def test_warning_thresholds_60_seconds_matches_spec_example():
-    assert warning_thresholds(60) == [20.0, 15.0, 10.0, 5.0, 4.0, 3.0, 2.0, 1.0]
+def test_warning_thresholds_exact_spaced_schedule():
+    assert get_warning_thresholds(1200) == [300, 180, 60, 30]
+    assert get_warning_thresholds(3600) == [300, 180, 60, 30]
+    assert get_warning_thresholds(600) == [180, 60, 30]
+    assert get_warning_thresholds(300) == [180, 60, 30]
+    assert get_warning_thresholds(120) == [60, 30]
+    assert get_warning_thresholds(60) == [60, 30]
+    assert get_warning_thresholds(30) == [30]
+    assert get_warning_thresholds(29) == []
+    assert get_warning_thresholds(None) == []
+    assert get_warning_thresholds(0) == []
+
+
+def test_time_warning_scheduler_fires_each_threshold_once():
+    sched = TimeWarningScheduler(1200)
+    assert sched.tick(1200) == []
+    assert sched.tick(300) == [300]
+    assert sched.tick(299) == []
+    assert sched.tick(300) == []  # never repeats
+    assert sched.tick(180) == [180]
+    assert sched.tick(60) == [60]
+    assert sched.tick(30) == [30]
+    # Nothing after the 30-second milestone.
+    for rem in (25, 20, 10, 5, 1):
+        assert sched.tick(rem) == []
+    sched.reset()
+    assert sched.tick(1200) == []
+    assert sched.tick(300) == [300]
 
 
 def test_warning_thresholds_scale():
-    t1200 = warning_thresholds(1200)
-    for expected in (300, 240, 180, 120, 60, 30, 15, 10, 5):
-        assert expected in t1200
-    assert t1200 == sorted(t1200, reverse=True)
-    assert warning_thresholds(30) == [20.0, 15.0, 10.0, 5.0, 4.0, 3.0, 2.0, 1.0]
-    assert warning_thresholds(5) == [2.0, 1.0]
+    assert warning_thresholds(1200) == [300.0, 180.0, 60.0, 30.0]
+    assert warning_thresholds(30) == [30.0]
+    assert warning_thresholds(5) == []
     assert warning_thresholds(None) == []
     assert warning_thresholds(0) == []
-    # All thresholds are strictly less than the limit.
-    for limit in (1, 3, 5, 10, 30, 60, 120, 300, 600, 1200, 1800, 3600, 7200):
-        for t in warning_thresholds(limit):
-            assert 0 < t < limit
 
 
 def test_validate_one_fourth_restriction():
@@ -101,32 +122,22 @@ def test_warning_schedule_60_seconds():
             if w.channel == "move":
                 seen.append(w.threshold)
 
-    poll()  # remaining 60 -> no warnings (thresholds strictly below limit)
-    assert seen == []
-    clock.advance(39)
-    poll()  # 21 left
-    assert seen == []
-    clock.advance(1)
-    poll()  # 20 left
-    assert seen == [20.0]
+    poll()  # remaining 60 -> 60s milestone fires once
+    assert seen == [60.0]
     poll()  # no duplicates
-    assert seen == [20.0]
-    clock.advance(5)
-    poll()  # 15
-    clock.advance(5)
-    poll()  # 10
-    clock.advance(5)
-    poll()  # 5
-    clock.advance(1)
-    poll()  # 4
-    clock.advance(1)
-    poll()  # 3
-    clock.advance(1)
-    poll()  # 2
-    clock.advance(1)
-    poll()  # 1
-    assert seen == [20.0, 15.0, 10.0, 5.0, 4.0, 3.0, 2.0, 1.0]
-    clock.advance(1)
+    assert seen == [60.0]
+    clock.advance(29)  # 31 left
+    poll()
+    assert seen == [60.0]
+    clock.advance(1)  # 30 left -> final milestone
+    poll()
+    assert seen == [60.0, 30.0]
+    # No further countdown warnings below 30 seconds.
+    for _ in range(25):
+        clock.advance(1)
+        poll()
+    assert seen == [60.0, 30.0]
+    clock.advance(6)
     assert cm.is_move_expired()
 
 
@@ -134,18 +145,17 @@ def test_warnings_reset_on_new_turn():
     clock = FakeClock()
     cm = ClockManager(None, 30, clock=clock)
     cm.start()
-    clock.advance(10)
-    assert [w.threshold for w in cm.poll("white")] == [20.0]
+    assert [w.threshold for w in cm.poll("white")] == [30.0]
+    assert cm.poll("white") == []
     cm.new_turn()
-    clock.advance(10)
-    assert [w.threshold for w in cm.poll("black")] == [20.0]
+    assert [w.threshold for w in cm.poll("black")] == [30.0]
 
 
 def test_total_warnings_channel():
     clock = FakeClock()
-    cm = ClockManager(600, None, clock=clock)
+    cm = ClockManager(1200, None, clock=clock)
     cm.start()
-    clock.advance(300)
+    clock.advance(900)  # 300s remain -> 5 min milestone
     events = cm.poll("white")
     total = [e.threshold for e in events if e.channel == "total"]
     assert total == [300.0]

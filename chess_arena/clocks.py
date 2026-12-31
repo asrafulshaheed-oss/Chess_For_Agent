@@ -87,33 +87,64 @@ def format_duration(seconds: float | None) -> str:
     return f"{m}m {sec:02d}s"
 
 
-def warning_thresholds(limit: float | None) -> list[float]:
-    """Return descending warning thresholds (seconds remaining) for a limit.
+def get_warning_thresholds(limit_seconds: float | None) -> list[int]:
+    """Return the spaced one-time warning milestones for a time limit.
 
-    The schedule scales with the configured limit.  For a 60 second move
-    limit it produces 20, 15, 10, 5, 4, 3, 2, 1 — matching the specification's
-    worked example.  For a 20 minute limit it includes 5, 4, 3, 1 minute,
-    30s, 15s and 5s warnings.
+    Exact schedule from TIME_BUDGET_AND_WARNINGS:
+    - >= 20 min : 5 min, 3 min, 1 min, 30 sec
+    - 5–20 min  : 3 min, 1 min, 30 sec
+    - 1–5 min   : 1 min, 30 sec
+    - 30s–1 min : 30 sec
+    - < 30 sec  : none
+    Nothing fires after the 30-second milestone.  Each threshold is meant to
+    fire at most once (see ``TimeWarningScheduler``).
     """
-    if limit is None or limit <= 0:
+    if limit_seconds is None:
         return []
-    if limit > 3600:
-        base = [1800, 1200, 900, 600, 300, 180, 120, 60, 30, 15, 10, 5]
-    elif limit > 1200:
-        base = [900, 600, 300, 180, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1]
-    elif limit > 300:
-        base = [300, 240, 180, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1]
-    elif limit > 60:
-        base = [60, 45, 30, 20, 15, 10, 5, 4, 3, 2, 1]
-    elif limit >= 60:
-        base = [20, 15, 10, 5, 4, 3, 2, 1]
-    elif limit > 20:
-        base = [20, 15, 10, 5, 4, 3, 2, 1]
-    elif limit > 10:
-        base = [10, 5, 2, 1]
-    else:
-        base = [5, 2, 1]
-    return sorted({float(t) for t in base if 0 < t < limit}, reverse=True)
+    try:
+        m = float(limit_seconds)
+    except (TypeError, ValueError):
+        return []
+    if m <= 0:
+        return []
+    if m >= 1200:
+        return [300, 180, 60, 30]
+    if m >= 300:
+        return [180, 60, 30]
+    if m >= 60:
+        return [60, 30]
+    if m >= 30:
+        return [30]
+    return []
+
+
+def warning_thresholds(limit: float | None) -> list[float]:
+    """Backward-compatible wrapper returning the spaced milestone schedule."""
+    return [float(t) for t in get_warning_thresholds(limit)]
+
+
+class TimeWarningScheduler:
+    """Per-turn (or per-match) idempotent human-facing warning tracker."""
+
+    def __init__(self, time_limit_seconds: float | None) -> None:
+        self.limit_seconds = time_limit_seconds
+        self.thresholds: list[int] = get_warning_thresholds(time_limit_seconds)
+        self.fired: set[int] = set()
+
+    def tick(self, remaining_seconds: float | None) -> list[int]:
+        if remaining_seconds is None:
+            return []
+        due = [
+            t
+            for t in self.thresholds
+            if remaining_seconds <= t and t not in self.fired
+        ]
+        for t in due:
+            self.fired.add(t)
+        return due
+
+    def reset(self) -> None:
+        self.fired.clear()
 
 
 @dataclass(frozen=True)
@@ -291,6 +322,11 @@ class ClockManager:
                     )
         events.sort(key=lambda e: (e.channel, -e.threshold))
         return events
+
+    # Convenience: expose the scheduler object for tests/callers that want to
+    # track a fresh turn independently (the controller still uses poll()).
+    def new_turn_scheduler(self) -> TimeWarningScheduler:
+        return TimeWarningScheduler(self.move_limit)
 
     def reset_warnings(self) -> None:
         self._move_warned.clear()

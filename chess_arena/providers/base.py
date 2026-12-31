@@ -147,18 +147,20 @@ class GenerationRequest:
     on_stream: Callable[[str, str, dict[str, Any]], None] | None = None
     stream: bool | None = None  # override ProviderConfig.stream for this request
 
-    def emit_stream(self, kind: str, text: str, **meta: Any) -> None:
+    def emit_stream(self, kind: str, text: str, **meta: Any) -> bool:
         """Deliver one real provider output delta to the activity observer.
 
+        Returns True when the observer indicates the stream can stop early
+        (move-first generation: a complete legal move was already received).
         Exceptions in observers must never break generation.
         """
         cb = self.on_stream
         if cb is None or (not text and not meta):
-            return
+            return False
         try:
-            cb(kind, text, dict(meta))
+            return bool(cb(kind, text, dict(meta)))
         except Exception:  # noqa: BLE001 - observer failure is non-fatal
-            pass
+            return False
 
 
 @dataclass

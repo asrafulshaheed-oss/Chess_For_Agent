@@ -706,6 +706,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
           <button class="btn btn-primary btn-sm" id="l-btn-retry" type="button" hidden>Retry AI Move</button>
           <button class="btn btn-ghost btn-sm" id="l-btn-swap" type="button">⇄ Swap Model</button>
           <button class="btn btn-ghost btn-sm" id="l-btn-clock" type="button">Change Clock</button>
+          <button class="btn btn-ghost btn-sm" id="l-btn-context" type="button">🔍 AI Context</button>
           <button class="btn btn-ghost btn-sm" id="l-btn-flip" type="button">Flip Board</button>
           <button class="btn btn-ghost btn-sm" id="l-btn-pgn" type="button">Copy PGN</button>
           <button class="btn btn-ghost btn-sm" id="l-btn-new" type="button">New Match</button>
@@ -902,6 +903,22 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   </div>
 </div>
 
+<div id="context-modal" class="modal-backdrop" hidden>
+  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="context-modal-title" style="max-width:920px">
+    <div class="modal-head"><h3 id="context-modal-title">🔍 AI Context Inspector</h3><button class="modal-close" id="context-close" type="button" aria-label="Close">✕</button></div>
+    <div class="modal-body">
+      <p class="hint small">Exactly what each AI last received for its move request — full authoritative board snapshot, legal moves, latest chess moves, timeout events, clocks, reasoning effort, and the actual prompt transmitted. No API keys or secrets are shown.</p>
+      <div class="segmented" role="group" aria-label="Which AI context">
+        <button type="button" class="seg-btn active" id="ctx-tab-white" data-ctx-side="white">White AI</button>
+        <button type="button" class="seg-btn" id="ctx-tab-black" data-ctx-side="black">Black AI</button>
+      </div>
+      <div id="context-summary" class="hint small" style="margin:8px 0"></div>
+      <pre id="context-fields" class="context-pre" style="white-space:pre-wrap;max-height:220px;overflow:auto;font-size:.75rem;background:#f7f4ec;border-radius:10px;padding:10px"></pre>
+      <details open style="margin-top:8px"><summary><strong>Actual prompt transmitted (user message)</strong></summary><pre id="context-prompt" style="white-space:pre-wrap;max-height:300px;overflow:auto;font-size:.72rem;background:#f7f4ec;border-radius:10px;padding:10px"></pre></details>
+      <details style="margin-top:8px"><summary><strong>System prompt transmitted</strong></summary><pre id="context-system" style="white-space:pre-wrap;max-height:220px;overflow:auto;font-size:.72rem;background:#f7f4ec;border-radius:10px;padding:10px"></pre></details>
+    </div>
+  </div>
+</div>
 <div id="think-modal" class="modal-backdrop think-backdrop" hidden>
   <div class="modal think-drawer" role="dialog" aria-modal="true" aria-labelledby="think-title">
     <div class="modal-head"><h3 id="think-title">Thinking / Activity</h3><button class="modal-close" id="think-close" type="button" aria-label="Close">✕</button></div>
@@ -1402,10 +1419,203 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     return best[0];
   }
 
+  /* -------------------- dual-history / board snapshot helpers -------------------- */
+  const SHA256_K = [
+    0x428a2f98,0x71374491,0xb5c0fbcf,0xe9b5dba5,0x3956c25b,0x59f111f1,0x923f82a4,0xab1c5ed5,
+    0xd807aa98,0x12835b01,0x243185be,0x550c7dc3,0x72be5d74,0x80deb1fe,0x9bdc06a7,0xc19bf174,
+    0xe49b69c1,0xefbe4786,0x0fc19dc6,0x240ca1cc,0x2de92c6f,0x4a7484aa,0x5cb0a9dc,0x76f988da,
+    0x983e5152,0xa831c66d,0xb00327c8,0xbf597fc7,0xc6e00bf3,0xd5a79147,0x06ca6351,0x14292967,
+    0x27b70a85,0x2e1b2138,0x4d2c6dfc,0x53380d13,0x650a7354,0x766a0abb,0x81c2c92e,0x92722c85,
+    0xa2bfe8a1,0xa81a664b,0xc24b8b70,0xc76c51a3,0xd192e819,0xd6990624,0xf40e3585,0x106aa070,
+    0x19a4c116,0x1e376c08,0x2748774c,0x34b0bcb5,0x391c0cb3,0x4ed8aa4a,0x5b9cca4f,0x682e6ff3,
+    0x748f82ee,0x78a5636f,0x84c87814,0x8cc70208,0x90befffa,0xa4506ceb,0xbef9a3f7,0xc67178f2
+  ];
+  function sha256Hex(str) {
+    const bytes = new TextEncoder().encode(String(str));
+    const bits = bytes.length * 8;
+    const padded = new Uint8Array(((bytes.length + 9 + 63) >> 6) << 6);
+    padded.set(bytes); padded[bytes.length] = 0x80;
+    const dv = new DataView(padded.buffer);
+    dv.setUint32(padded.length - 4, bits >>> 0);
+    dv.setUint32(padded.length - 8, Math.floor(bits / 0x100000000) >>> 0);
+    const rotr = (x, n) => ((x >>> n) | (x << (32 - n))) >>> 0;
+    let h = [0x6a09e667,0xbb67ae85,0x3c6ef372,0xa54ff53a,0x510e527f,0x9b05688c,0x1f83d9ab,0x5be0cd19];
+    const w = new Uint32Array(64);
+    for (let off = 0; off < padded.length; off += 64) {
+      for (let i = 0; i < 16; i++) w[i] = dv.getUint32(off + i * 4);
+      for (let i = 16; i < 64; i++) {
+        const s0 = (rotr(w[i-15],7) ^ rotr(w[i-15],18) ^ (w[i-15] >>> 3)) >>> 0;
+        const s1 = (rotr(w[i-2],17) ^ rotr(w[i-2],19) ^ (w[i-2] >>> 10)) >>> 0;
+        w[i] = (w[i-16] + s0 + w[i-7] + s1) >>> 0;
+      }
+      let [a,b,c,d,e,f,g,hh] = h;
+      for (let i = 0; i < 64; i++) {
+        const S1 = (rotr(e,6) ^ rotr(e,11) ^ rotr(e,25)) >>> 0;
+        const ch = ((e & f) ^ ((~e) & g)) >>> 0;
+        const t1 = (hh + S1 + ch + SHA256_K[i] + w[i]) >>> 0;
+        const S0 = (rotr(a,2) ^ rotr(a,13) ^ rotr(a,22)) >>> 0;
+        const maj = ((a & b) ^ (a & c) ^ (b & c)) >>> 0;
+        const t2 = (S0 + maj) >>> 0;
+        hh = g; g = f; f = e; e = (d + t1) >>> 0;
+        d = c; c = b; b = a; a = (t1 + t2) >>> 0;
+      }
+      h = [(h[0]+a)>>>0,(h[1]+b)>>>0,(h[2]+c)>>>0,(h[3]+d)>>>0,(h[4]+e)>>>0,(h[5]+f)>>>0,(h[6]+g)>>>0,(h[7]+hh)>>>0];
+    }
+    return h.map(x => x.toString(16).padStart(8, '0')).join('');
+  }
+  function stableStringifyLive(v) {
+    if (v === null || typeof v !== 'object') return JSON.stringify(v);
+    if (Array.isArray(v)) return '[' + v.map(stableStringifyLive).join(',') + ']';
+    return '{' + Object.keys(v).sort().map(k => JSON.stringify(k) + ':' + stableStringifyLive(v[k])).join(',') + '}';
+  }
+  function chainHashLive(prevHash, fields) {
+    return 'sha256:' + sha256Hex(String(prevHash) + '|' + stableStringifyLive(fields));
+  }
+  const GENESIS_CHAIN = 'sha256:' + '0'.repeat(64);
+  const SNAP_TYPE_KEY = { p: 'pawns', n: 'knights', b: 'bishops', r: 'rooks', q: 'queen', k: 'king' };
+  const SNAP_TYPE_SINGULAR = { p: 'pawn', n: 'knight', b: 'bishop', r: 'rook', q: 'queen', k: 'king' };
+  const SNAP_KEY_TYPE = { pawns: 'p', knights: 'n', bishops: 'b', rooks: 'r', queen: 'q', king: 'k' };
+  function renderAsciiRowsLive(rows) {
+    const border = '  +---+---+---+---+---+---+---+---+';
+    const out = [border];
+    for (let i = 0; i < 8; i++) {
+      out.push(String(8 - i) + ' ' + rows[i].split('').map(c => '| ' + c + ' ').join('') + '|');
+      out.push(border);
+    }
+    out.push('    a   b   c   d   e   f   g   h');
+    return out.join('\n');
+  }
+  function buildBoardSnapshotLive(pos, opts) {
+    opts = opts || {};
+    const fen = toFen(pos);
+    const pieces = {
+      white: { king: [], queen: [], rooks: [], bishops: [], knights: [], pawns: [] },
+      black: { king: [], queen: [], rooks: [], bishops: [], knights: [], pawns: [] }
+    };
+    for (let s = 0; s < 64; s++) {
+      const p = pos.board[s];
+      if (!p) continue;
+      const color = isWhite(p) ? 'white' : 'black';
+      const key = SNAP_TYPE_KEY[p.toLowerCase()];
+      pieces[color][key].push(sqName(s));
+    }
+    const square_map = {};
+    const rows = [];
+    for (let r = 7; r >= 0; r--) {
+      let row = '';
+      for (let f = 0; f < 8; f++) {
+        const s = sq(r, f), p = pos.board[s];
+        const name = sqName(s);
+        if (!p) { square_map[name] = 'empty'; row += '.'; }
+        else {
+          const color = isWhite(p) ? 'white' : 'black';
+          const typ = SNAP_TYPE_SINGULAR[p.toLowerCase()];
+          square_map[name] = color + '_' + typ;
+          row += p;
+        }
+      }
+      rows.push(row);
+    }
+    const ascii_board = renderAsciiRowsLive(rows);
+    const wk = findKing(pos, 'w'), bk = findKing(pos, 'b');
+    const in_check = {
+      white: wk >= 0 ? isAttacked(pos, wk, 'b') : false,
+      black: bk >= 0 ? isAttacked(pos, bk, 'w') : false
+    };
+    const legal = legalMoves(pos);
+    const status = (legal.length === 0 && inCheck(pos, pos.turn)) ? 'checkmate'
+      : (legal.length === 0 ? 'stalemate'
+      : (inCheck(pos, pos.turn) ? 'check' : 'in_progress'));
+    const castling_xfen = (pos.castling.K?'K':'') + (pos.castling.Q?'Q':'') + (pos.castling.k?'k':'') + (pos.castling.q?'q':'');
+    const castling = {
+      white: ['K', 'Q'].filter(c => castling_xfen.includes(c)),
+      black: ['k', 'q'].filter(c => castling_xfen.includes(c))
+    };
+    return {
+      match_id: opts.matchId || '',
+      board_version: opts.boardVersion || 0,
+      snapshot_timestamp: opts.timestamp || new Date().toISOString(),
+      fen,
+      ascii_board,
+      pieces,
+      square_map,
+      side_to_move: pos.turn === 'w' ? 'white' : 'black',
+      in_check,
+      game_status: status,
+      castling,
+      castling_xfen: castling_xfen || '-',
+      en_passant: pos.ep >= 0 ? sqName(pos.ep) : null,
+      halfmove_clock: pos.halfmove,
+      fullmove_number: pos.fullmove,
+      legal_moves: legal.map(moveToUci).sort(),
+      board_hash: 'sha256:' + sha256Hex(fen)
+    };
+  }
+  function validateBoardSnapshotLive(pos, snap) {
+    const errors = [];
+    if (!snap || typeof snap !== 'object') return ['snapshot missing'];
+    const expected = buildBoardSnapshotLive(pos, {
+      matchId: snap.match_id, boardVersion: snap.board_version, timestamp: snap.snapshot_timestamp
+    });
+    for (const key of ['fen','ascii_board','side_to_move','castling_xfen','en_passant','halfmove_clock','fullmove_number','board_hash']) {
+      if (snap[key] !== expected[key]) errors.push(key + ' mismatch');
+    }
+    if (stableStringifyLive(snap.pieces) !== stableStringifyLive(expected.pieces)) errors.push('pieces mismatch');
+    if (stableStringifyLive(snap.square_map) !== stableStringifyLive(expected.square_map)) errors.push('square_map mismatch');
+    if (stableStringifyLive(snap.in_check) !== stableStringifyLive(expected.in_check)) errors.push('in_check mismatch');
+    if (stableStringifyLive(snap.castling) !== stableStringifyLive(expected.castling)) errors.push('castling mismatch');
+    const sm = snap.square_map || {};
+    if (Object.keys(sm).length !== 64) errors.push('square_map must contain 64 squares');
+    if (JSON.stringify(snap.legal_moves) !== JSON.stringify(expected.legal_moves)) errors.push('legal_moves mismatch');
+    const invSquares = [];
+    for (const color of ['white', 'black']) {
+      const group = (snap.pieces || {})[color] || {};
+      for (const key of ['king', 'queen', 'rooks', 'bishops', 'knights', 'pawns']) {
+        if (!Array.isArray(group[key])) { errors.push('missing pieces.' + color + '.' + key); continue; }
+        invSquares.push.apply(invSquares, group[key]);
+      }
+    }
+    if (new Set(invSquares).size !== invSquares.length) errors.push('duplicate piece square');
+    return errors;
+  }
+  function buildVerifiedBoardSnapshotLive(pos, opts) {
+    let lastErrors = [];
+    for (let i = 0; i < 2; i++) {
+      const snap = buildBoardSnapshotLive(pos, opts);
+      lastErrors = validateBoardSnapshotLive(pos, snap);
+      if (!lastErrors.length) return snap;
+    }
+    throw new Error('Board snapshot consistency error: ' + lastErrors.join('; '));
+  }
+  function moveSummaryLive(rec) {
+    if (!rec) return null;
+    const uci = rec.uci || '';
+    return {
+      color: rec.by === 'w' ? 'white' : 'black',
+      side: rec.by === 'w' ? 'white' : 'black',
+      move_id: rec.moveId || null,
+      move_number: rec.moveNumber || 0,
+      ply: rec.ply || 0,
+      uci,
+      san: rec.san || '',
+      from: rec.from || uci.slice(0, 2),
+      to: rec.to || uci.slice(2, 4),
+      promotion: rec.promotion || null,
+      captured: rec.captured || null,
+      is_check: /[+#]/.test(rec.san || ''),
+      is_checkmate: /#/.test(rec.san || ''),
+      previous_board_version: rec.boardVersionBefore || 0,
+      resulting_board_version: rec.boardVersionAfter || 0,
+      timestamp: rec.ts || 0
+    };
+  }
+
   const Engine = {
     START_FEN, VALUES, parseFen, toFen, initialPos, clonePos, findKing, isAttacked, inCheck,
     generatePseudo, legalMoves, makeMove, moveToSan, moveToUci, moveFromUci, outcome, perft,
-    insufficientMaterial, posKey, evaluate, chooseBotMove, sqName, algToSq, rankOf, fileOf
+    insufficientMaterial, posKey, evaluate, chooseBotMove, sqName, algToSq, rankOf, fileOf,
+    sha256Hex, buildBoardSnapshot: buildBoardSnapshotLive, validateBoardSnapshot: validateBoardSnapshotLive,
+    moveSummary: moveSummaryLive
   };
   globalThis.ArenaChess = Engine;
   if (typeof module !== 'undefined' && module.exports) module.exports = Engine;
@@ -2200,22 +2410,50 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     const after = makeMove(before, move);
     if (toFen(after) === toFen(before)) return false;
     const actor = match.active ? (isAiSideChar(before.turn) ? 'ai' : 'human') : 'human';
+    const versionBefore = match.active ? match.stateVersion : 0;
     const rec = {
       uci: moveToUci(move), san, captured, by: before.turn, move,
       actor, comment: (match.active && actor === 'ai' && optEnabled('comments')) ? (match.lastComment || '') : '',
       effort: (match.active && actor === 'ai') ? match.lastEffort : null,
-      latency_ms: (match.active && actor === 'ai') ? match.lastLatencyMs : null
+      latency_ms: (match.active && actor === 'ai') ? match.lastLatencyMs : null,
+      moveId: match.active ? (match.matchId + '-m' + (game.history.length + 1)) : null,
+      matchId: match.active ? match.matchId : null,
+      moveNumber: before.fullmove,
+      ply: game.history.length + 1,
+      from: sqName(move.from), to: sqName(move.to), promotion: move.promotion || null,
+      boardVersionBefore: versionBefore,
+      durationMs: match.active ? Math.max(0, Math.round((effNow() - match.turnStart) * 1000)) : null,
+      ts: Date.now() / 1000
     };
     game.pos = after;
+    if (match.active) match.stateVersion++;
+    rec.boardVersionAfter = match.active ? match.stateVersion : 0;
     game.history.push(rec);
+    if (match.active) {
+      const fields = {
+        match_id: match.matchId, move_id: rec.moveId, move_number: rec.moveNumber, ply: rec.ply,
+        side: sideKeyByChar(before.turn === 'w' ? 'w' : 'b'), color: sideKeyByChar(before.turn === 'w' ? 'w' : 'b'),
+        uci: rec.uci, san: rec.san, from: rec.from, to: rec.to, promotion: rec.promotion,
+        captured: rec.captured, fen_before: toFen(before), fen_after: toFen(after),
+        duration_ms: rec.durationMs, latency_ms: rec.latency_ms,
+        previous_board_version: rec.boardVersionBefore, resulting_board_version: rec.boardVersionAfter,
+        actor, turn_id: match.turnId, timestamp: new Date().toISOString()
+      };
+      const prevHash = match.chessHistory.length ? match.chessHistory[match.chessHistory.length - 1].chain_hash : GENESIS_CHAIN;
+      fields.chain_hash = chainHashLive(prevHash, fields);
+      match.chessHistory.push(fields);
+      if (match.chessHistory.length > 2000) match.chessHistory.shift();
+    }
     const key = posKey(after);
     game.counts.set(key, (game.counts.get(key) || 0) + 1);
     game.legal = legalMoves(after);
     game.lastMove = move;
     game.selected = null;
     if (match.active && !match.finished) {
-      match.positionLog.push({ kind: 'move', uci: rec.uci, color: sideKeyByChar(before.turn === 'w' ? 'w' : 'b'), ply: game.history.length, turnId: match.turnId, actor });
+      match.positionLog.push({ kind: 'move', move_id: rec.moveId, uci: rec.uci, color: sideKeyByChar(before.turn === 'w' ? 'w' : 'b'), ply: game.history.length, turnId: match.turnId, actor });
       if (match.pendingTimeoutNotices) match.pendingTimeoutNotices[before.turn] = [];
+      if (match.pendingTimeoutEvents) match.pendingTimeoutEvents[before.turn] = [];
+      match.lastRejectedMove = '';
       playTone('move');
       liveAfterMove(before, move, after, san, captured);
       return;
@@ -2407,6 +2645,10 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     $('l-btn-think').addEventListener('click', toggleThinkModal);
     $('think-close').addEventListener('click', closeThinkModal);
     $('think-modal').addEventListener('click', (ev) => { if (ev.target === $('think-modal')) closeThinkModal(); });
+    $('l-btn-context').addEventListener('click', openContextInspector);
+    $('context-close').addEventListener('click', closeContextInspector);
+    $('context-modal').addEventListener('click', (ev) => { if (ev.target === $('context-modal')) closeContextInspector(); });
+    document.querySelectorAll('[data-ctx-side]').forEach(b => b.addEventListener('click', () => setContextInspectorSide(b.dataset.ctxSide)));
     $('l-btn-swap').addEventListener('click', openSwapModal);
     $('swap-close').addEventListener('click', closeSwapModal);
     $('swap-cancel').addEventListener('click', closeSwapModal);
@@ -2443,6 +2685,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       if (ev.key === 'Escape') {
         closePromo();
         if (thinkModalOpen()) closeThinkModal();
+        closeContextInspector();
         $('clock-modal').hidden = true;
         closeSwapModal();
         closeMemoryModal();
@@ -2498,8 +2741,11 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     stallWarned: false, activeTab: 'moves', thinkingStream: null, lastThinking: null, chat: [], chatSeq: 0,
     reviews: [], reviewSeq: 0, reviewToken: 0,
     timeoutCount: { w: 0, b: 0 }, timeoutEvents: [], positionLog: [],
-    pendingTimeoutNotices: { w: [], b: [] }, pendingReasoningNotices: { w: [], b: [] },
-    reasoningChanges: [], activityLog: [], currentActivity: null, auditLog: [], sessionLog: []
+    pendingTimeoutNotices: { w: [], b: [] }, pendingTimeoutEvents: { w: [], b: [] },
+    pendingReasoningNotices: { w: [], b: [] },
+    reasoningChanges: [], activityLog: [], currentActivity: null, auditLog: [], sessionLog: [],
+    stateVersion: 1, chessHistory: [], eventHistory: [], aiContexts: { w: null, b: null },
+    aiContextHistory: [], timeoutNoticeLog: [], lastRejectedMove: ''
   };
   function liveNow() { return performance.now() / 1000; }
   function effNow() { const raw = liveNow(); return match.paused ? match.pausedAt - match.pausedTotal : raw - match.pausedTotal; }
@@ -2559,17 +2805,16 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   }
   function fmtClockSec(sec) { if (sec === null || sec === undefined) return '∞'; const s = Math.max(0, Number(sec)); if (s < 10) return s.toFixed(1) + 's'; const t = Math.ceil(s); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), r = t % 60; if (h) return h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0'); return m + ':' + String(r).padStart(2, '0'); }
   function warningThresholds(limit) {
-    if (limit === null || limit === undefined || limit <= 0) return [];
-    let base;
-    if (limit > 3600) base = [1800, 1200, 900, 600, 300, 180, 120, 60, 30, 15, 10, 5];
-    else if (limit > 1200) base = [900, 600, 300, 180, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1];
-    else if (limit > 300) base = [300, 240, 180, 120, 60, 30, 15, 10, 5, 4, 3, 2, 1];
-    else if (limit > 60) base = [60, 45, 30, 20, 15, 10, 5, 4, 3, 2, 1];
-    else if (limit >= 60) base = [20, 15, 10, 5, 4, 3, 2, 1];
-    else if (limit > 20) base = [20, 15, 10, 5, 4, 3, 2, 1];
-    else if (limit > 10) base = [10, 5, 2, 1];
-    else base = [5, 2, 1];
-    return base.filter(t => t < limit).sort((a, b) => b - a);
+    // Spaced one-time human milestones (TIME_BUDGET_AND_WARNINGS):
+    // >=20m: 5m,3m,1m,30s; >=5m: 3m,1m,30s; >=1m: 1m,30s; >=30s: 30s; else none.
+    if (limit === null || limit === undefined) return [];
+    const m = Number(limit);
+    if (!Number.isFinite(m) || m <= 0) return [];
+    if (m >= 1200) return [300, 180, 60, 30];
+    if (m >= 300) return [180, 60, 30];
+    if (m >= 60) return [60, 30];
+    if (m >= 30) return [30];
+    return [];
   }
   function captureCounts() { let w = 0, b = 0; for (const rec of game.history) { if (!rec.captured) continue; if (rec.by === 'w') w++; else b++; } return { w, b }; }
   let demoStart = performance.now() / 1000;
@@ -2663,6 +2908,84 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     $('think-modal').hidden = false; renderThinkStream(); updateLiveUI();
   }
   function closeThinkModal() { $('think-modal').hidden = true; updateLiveUI(); }
+  let contextInspectorSide = 'white';
+  function contextInspectorOpen() { const m = $('context-modal'); return !!m && !m.hidden; }
+  function closeContextInspector() { const m = $('context-modal'); if (m) m.hidden = true; }
+  function openContextInspector() {
+    if (!match.active) { toast('Start an AI match to inspect what each AI receives.', ''); return; }
+    $('context-modal').hidden = false;
+    renderContextInspector();
+  }
+  function setContextInspectorSide(side) {
+    contextInspectorSide = side === 'black' ? 'black' : 'white';
+    document.querySelectorAll('[data-ctx-side]').forEach(b => b.classList.toggle('active', b.dataset.ctxSide === contextInspectorSide));
+    renderContextInspector();
+  }
+  function renderContextInspector() {
+    const modal = $('context-modal'); if (!modal || modal.hidden) return;
+    const sideKey = contextInspectorSide === 'black' ? 'b' : 'w';
+    const player = contextInspectorSide === 'black' ? match.black : match.white;
+    const summary = $('context-summary'), fields = $('context-fields'), promptEl = $('context-prompt'), sysEl = $('context-system');
+    if (!player || player.kind === 'human') {
+      summary.textContent = contextInspectorSide.toUpperCase() + ' is Human — no AI prompt is sent for this side. The human sees the interactive board.';
+      fields.textContent = ''; promptEl.textContent = ''; sysEl.textContent = '';
+      return;
+    }
+    const ctx = match.aiContexts && match.aiContexts[sideKey];
+    if (!ctx) {
+      summary.textContent = contextInspectorSide.toUpperCase() + ' AI has not received a request yet in this match.';
+      fields.textContent = ''; promptEl.textContent = ''; sysEl.textContent = '';
+      return;
+    }
+    summary.textContent = contextInspectorSide.toUpperCase() + ' AI · ' + (ctx.model || '?') + ' (' + (ctx.provider || '?') + ') · Turn ' + (ctx.turn_id || '?') +
+      ' · Board version ' + ctx.board_state_version + ' · Snapshot ' + (ctx.snapshot_timestamp || '?');
+    const lines = [];
+    lines.push('ACTIVE PLAYER: ' + (ctx.active_player || '?') + ' · SIDE TO MOVE: ' + (ctx.side_to_move || '?'));
+    lines.push('MATCH: ' + (ctx.match_id || '?') + ' · TURN ID: ' + (ctx.turn_id || '?') + ' · BOARD VERSION: ' + ctx.board_state_version + ' · SNAPSHOT ID: ' + (ctx.snapshot_id || '?'));
+    lines.push('REASONING EFFORT: ' + (ctx.reasoning_effort || 'auto') + ' · LEGAL MOVES: ' + ((ctx.legal_moves || []).length));
+    lines.push('REMAINING MOVE TIME: ' + fmtSecondsLive(ctx.remaining_move) + ' · REMAINING TOTAL TIME: ' + fmtSecondsLive(ctx.remaining_total));
+    lines.push('');
+    lines.push('FEN: ' + ctx.fen);
+    lines.push('BOARD HASH: ' + ctx.board_hash);
+    lines.push('');
+    lines.push('ASCII BOARD:');
+    lines.push(ctx.ascii_board || '');
+    lines.push('');
+    lines.push('STRUCTURED PIECE MAPPING:');
+    lines.push(JSON.stringify(ctx.pieces || {}, null, 2));
+    lines.push('');
+    lines.push('SQUARE MAP (64 squares):');
+    const sq = ctx.square_map || {};
+    const items = Object.keys(sq).map(k => k + '=' + sq[k]);
+    for (let i = 0; i < items.length; i += 8) lines.push('  ' + items.slice(i, i + 8).join(', '));
+    lines.push('');
+    lines.push('IN CHECK: ' + JSON.stringify(ctx.check_status || {}) + ' · STATUS: ' + (ctx.game_status || '?'));
+    lines.push('CASTLING: ' + (ctx.castling_xfen || '-') + ' · EN PASSANT: ' + (ctx.en_passant || 'none') + ' · HALF-MOVE: ' + ctx.halfmove_clock + ' · FULLMOVE: ' + ctx.fullmove_number);
+    lines.push('');
+    lines.push('LATEST ACCEPTED CHESS MOVE: ' + fmtMoveLive(ctx.latest_move));
+    lines.push('LAST MOVE BY WHITE: ' + fmtMoveLive(ctx.last_accepted_move_by_white));
+    lines.push('LAST MOVE BY BLACK: ' + fmtMoveLive(ctx.last_accepted_move_by_black));
+    lines.push('YOUR LAST MOVE: ' + fmtMoveLive(ctx.previous_move_by_current_player));
+    lines.push('OPPONENT LAST MOVE: ' + fmtMoveLive(ctx.previous_move_by_opponent));
+    lines.push('');
+    lines.push('RECENT CHESS HISTORY (SAN): ' + ((ctx.move_history || []).join(' ') || '(none)'));
+    lines.push('');
+    lines.push('TIMEOUT COUNTS: ' + JSON.stringify(ctx.timeout_count || {}));
+    const tev = ctx.pending_timeout_events && ctx.pending_timeout_events.length ? ctx.pending_timeout_events : (ctx.timeout_events || []);
+    lines.push('TIMEOUT / SKIP EVENTS:');
+    if (tev.length) for (const ev of tev) lines.push('  - ' + (ev.kind || ev.event_type || 'timeout') + ' · ' + (ev.player || ev.side || '?') + ' · move ' + (ev.move_number != null ? ev.move_number : '?') + ' · skipped · no chess move · count ' + (ev.timeout_count_for_player != null ? ev.timeout_count_for_player : '?'));
+    else lines.push('  (none)');
+    lines.push('');
+    lines.push('LEGAL MOVES (UCI, ' + ((ctx.legal_moves || []).length) + '): ' + ((ctx.legal_moves || []).join(' ') || '(none)'));
+    lines.push('');
+    lines.push('RECENT EVENT HISTORY:');
+    for (const ev of (match.eventHistory || []).slice(-10)) lines.push('  - ' + ev.event_type + ' · ' + (ev.side || ev.player || '') + ' · ' + (ev.reason || ''));
+    lines.push('');
+    lines.push('CHESS HISTORY ENTRIES: ' + (match.chessHistory || []).length + ' · EVENT HISTORY ENTRIES: ' + (match.eventHistory || []).length);
+    fields.textContent = lines.filter(l => l !== null && l !== undefined).join('\n');
+    promptEl.textContent = ctx.user_prompt || '';
+    sysEl.textContent = ctx.system_prompt || '';
+  }
   function toggleThinkModal() { if (thinkModalOpen()) closeThinkModal(); else openThinkModal(); }
   function freezeThinkingStream(requestId) {
     if (match.thinkingStream && (!requestId || match.thinkingStream.requestId === requestId)) {
@@ -2857,6 +3180,19 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       captured: { white: cap.w, black: cap.b },
       moves: game.history.map(r => r.san), moves_detail: movesDetail,
       comments, reviews: [], timeout_events: match.timeoutEvents.slice(-100),
+      timeout_notices: (match.timeoutNoticeLog || []).slice(-100),
+      position_log: (match.positionLog || []).slice(-500),
+      chess_history: (match.chessHistory || []).slice(-500),
+      event_history: (match.eventHistory || []).slice(-500),
+      context_snapshots: (match.aiContextHistory || []).slice(-4).map(c => ({
+        side: c.side, turn_id: c.turn_id, board_state_version: c.board_state_version,
+        snapshot_timestamp: c.snapshot_timestamp, fen: c.fen, board_hash: c.board_hash,
+        ascii_board: c.ascii_board, pieces: c.pieces, square_map: c.square_map,
+        latest_move: c.latest_move, last_accepted_move_by_white: c.last_accepted_move_by_white,
+        last_accepted_move_by_black: c.last_accepted_move_by_black,
+        timeout_count: c.timeout_count, legal_moves: c.legal_moves,
+        prompt_excerpt: String(c.user_prompt || '').slice(0, 1200)
+      })),
       key_mistakes: keyMistakes, turning_points: turningPoints,
       provider_reliability: {
         white: { provider_errors: match.stats.w.provider_errors || 0, retries: match.stats.w.retries || 0, timeouts: match.stats.w.timeouts || 0 },
@@ -3065,6 +3401,10 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (rec.comments && rec.comments.length) addBlock('Table talk (optional comments)', rec.comments.map(c => (c.author || c.side || 'Player') + ': ' + (c.text || '')).join('\n'));
     if (rec.key_mistakes && rec.key_mistakes.length) addBlock('Recorded mistakes / incidents', rec.key_mistakes.map(m => (m.player || '') + ' · ' + (m.note || m.kind || '')).join('\n'));
     if (rec.timeout_events && rec.timeout_events.length) addBlock('Timeout application events', rec.timeout_events.map(ev => (ev.event || 'MOVE_TIMEOUT') + ' · ' + (ev.player || ev.side || '') + ' · ' + (ev.action_taken || '') + ' · ' + (ev.message || '')).join('\n'));
+    if (rec.chess_history && rec.chess_history.length) addBlock('Chess History (accepted legal moves only, hash-chained)', rec.chess_history.map(e => '#' + e.seq + ' · move ' + e.move_number + ' · ' + e.side + ' ' + e.san + ' [' + e.uci + '] · ' + (e.chain_hash || '').slice(0, 18) + '…').join('\n'));
+    if (rec.event_history && rec.event_history.length) addBlock('Application Event History (timeouts, skips, changes, cancellations — NOT chess moves)', rec.event_history.map(e => '#' + e.seq + ' · ' + e.event_type + ' · ' + (e.side || e.player || '') + (e.reason ? ' · ' + e.reason : '') + ' · board_changed=' + e.board_changed + ' · chess_move_executed=' + e.chess_move_executed).join('\n'));
+    if (rec.timeout_notices && rec.timeout_notices.length) addBlock('Timeout notice log (board FEN at notice time)', rec.timeout_notices.map(n => (n.event || 'TIMEOUT_NOTICE') + ' · notified ' + (n.notified_player || '') + ' · timed-out ' + (n.timed_out_player || '') + ' · move ' + (n.move_number || '?') + ' · fen ' + (n.board_fen_at_notice || '') + ' · hash ' + (n.board_hash || '')).join('\n'));
+    if (rec.context_snapshots && rec.context_snapshots.length) addBlock('AI Position Context snapshots (actual transmitted, last per side)', rec.context_snapshots.map(c => '[' + String(c.side || '').toUpperCase() + ' · turn ' + (c.turn_id || '?') + ' · board v' + (c.board_state_version || '?') + ' · hash ' + (c.board_hash || '') + ']\nFEN: ' + (c.fen || '') + '\nLast move: ' + (c.latest_move ? c.latest_move.uci + ' (' + c.latest_move.san + ')' : 'none') + '\nTimeout counts: ' + JSON.stringify(c.timeout_count || {}) + '\nPrompt excerpt:\n' + (c.prompt_excerpt || '')).join('\n\n'));
     if (rec.turning_points && rec.turning_points.length) addBlock('Captures / checks', rec.turning_points.map(t => t.ply + '. ' + t.san + ' (' + t.why + ')').join(' · '));
     const reviews = rec.reviews || [];
     addBlock('Final reviews', reviews.length ? reviews.map(r => (r.side === 'white' ? 'White' : 'Black') + ' · ' + (r.model || 'AI') + ':\n' + (r.text || '')).join('\n\n') : 'No final reviews saved for this match.');
@@ -3245,11 +3585,67 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       cancelCurrentRequest('chat', 'new message from Human: "' + msg.text + '"');
     }
   }
+  function canonicalEventTypesLive(type, data) {
+    data = data || {};
+    if (type === 'match_started') return ['GAME_START'];
+    if (type === 'move_rejected') return ['ILLEGAL_MOVE_REJECTED'];
+    if (type === 'MOVE_TIMEOUT') return ['MOVE_TIMEOUT'];
+    if (type === 'MOVE_TIMEOUT_SKIP' || type === 'turn_skipped') return ['TURN_SKIPPED'];
+    if (type === 'timeout') return data.channel === 'total' ? ['TOTAL_TIME_EXPIRED'] : [];
+    if (type === 'config_changed') {
+      const out = ['PROVIDER_SWAP'];
+      if (data.modelChanged) out.push('MODEL_SWAP');
+      if (data.apiKeyChanged) out.push('API_KEY_ROTATED');
+      return out;
+    }
+    if (type === 'reasoning_changed') return ['REASONING_CHANGE'];
+    if (type === 'clock_changed') return ['RULE_CHANGE'];
+    if (type === 'undo') return ['HUMAN_UNDO'];
+    if (type === 'chat') return ['COMMENT'];
+    if (type === 'review') return ['REVIEW_POSTED'];
+    if (type === 'game_over') return ['GAME_END'];
+    if (type === 'match_paused') return ['MATCH_PAUSED'];
+    if (type === 'match_resumed') return ['MATCH_RESUMED'];
+    if (type === 'request_cancelled') return ['CANCELLATION'];
+    return [];
+  }
+  function recordEventHistoryLive(type, data) {
+    if (!match.matchId) return;
+    data = data || {};
+    const types = canonicalEventTypesLive(type, data);
+    for (const canonical of types) {
+      const side = (data.side && ['white','black','human','ai'].includes(data.side)) ? data.side
+        : (data.player && ['white','black','human','ai'].includes(data.player)) ? data.player
+        : (data.actor && ['white','black','human','ai'].includes(data.actor)) ? data.actor : null;
+      const entry = {
+        match_id: match.matchId,
+        event_type: canonical,
+        source_event: type,
+        side,
+        player: data.player || data.side || data.actor || null,
+        turn_id: data.turn_id || match.turnId || null,
+        move_number: data.move_number || game.pos.fullmove,
+        previous_state_version: data.previous_state_version != null ? data.previous_state_version : match.stateVersion,
+        resulting_state_version: data.state_version != null ? data.state_version : match.stateVersion,
+        reason: data.reason || data.message || '',
+        details: Object.assign({}, data),
+        board_fen_at_event: toFen(game.pos),
+        board_changed: false,
+        chess_move_executed: false,
+        timestamp: data.timestamp || new Date().toISOString()
+      };
+      const prev = match.eventHistory.length ? match.eventHistory[match.eventHistory.length - 1].chain_hash : GENESIS_CHAIN;
+      entry.chain_hash = chainHashLive(prev, entry);
+      match.eventHistory.push(entry);
+      if (match.eventHistory.length > 2000) match.eventHistory.shift();
+    }
+  }
   function emitLiveEvent(type, data) {
     match.eventSeq++;
     const ev = { seq: match.eventSeq, type, ts: Date.now(), data: data || {} };
     match.events.push(ev);
     if (match.events.length > 300) match.events.shift();
+    recordEventHistoryLive(type, data || {});
     renderLiveFeed();
   }
 
@@ -3510,7 +3906,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   async function parseOpenAIStream(res, started, onThink) {
     const reader = res.body.getReader();
     const dec = new TextDecoder();
-    let buf = '', text = '', reasoningText = '', finishReason = null, usage = null, ttftMs = null;
+    let buf = '', text = '', reasoningText = '', finishReason = null, usage = null, ttftMs = null, earlyStop = false;
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -3535,9 +3931,13 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
           let gotReasoning = false;
           if (typeof rpiece === 'string' && rpiece) { reasoningText += rpiece; gotReasoning = true; }
           if (ch.finish_reason) finishReason = ch.finish_reason;
-          if (onThink && (gotContent || gotReasoning)) onThink({ reasoning: reasoningText, content: text });
+          if (onThink && (gotContent || gotReasoning)) {
+            const stop = onThink({ reasoning: reasoningText, content: text });
+            if (stop) { earlyStop = true; break; }
+          }
         }
       }
+      if (earlyStop) { try { await reader.cancel(); } catch (e) {} break; }
     }
     if (!text.trim()) throw new Error('Model returned an empty response (finish_reason=' + finishReason + ').');
     return { text, reasoning: reasoningText, finishReason, promptTokens: usage ? usage.prompt_tokens : null, completionTokens: usage ? usage.completion_tokens : null, latencyMs: performance.now() - started, ttftMs: ttftMs === null ? performance.now() - started : ttftMs };
@@ -3610,7 +4010,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       return { text, reasoning: thinkingText, finishReason: data.done_reason || 'stop', promptTokens: data.prompt_eval_count || null, completionTokens: data.eval_count || null, latencyMs: performance.now() - started, ttftMs: performance.now() - started, streamed: false };
     }
     const reader = res.body.getReader(); const dec = new TextDecoder();
-    let buf = '', text = '', thinkingText = '', finishReason = null, promptTokens = null, completionTokens = null, ttftMs = null;
+    let buf = '', text = '', thinkingText = '', finishReason = null, promptTokens = null, completionTokens = null, ttftMs = null, earlyStop = false;
     while (true) {
       const { value, done } = await reader.read();
       if (done) break;
@@ -3625,9 +4025,13 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         let changed = false;
         if (typeof msg.content === 'string' && msg.content) { text += msg.content; changed = true; if (ttftMs === null) ttftMs = performance.now() - started; }
         if (typeof msg.thinking === 'string' && msg.thinking) { thinkingText += msg.thinking; changed = true; }
-        if (changed && onThink) onThink({ reasoning: thinkingText, content: text });
+        if (changed && onThink) {
+          const stop = onThink({ reasoning: thinkingText, content: text });
+          if (stop) { earlyStop = true; break; }
+        }
         if (obj.done) { finishReason = obj.done_reason || 'stop'; promptTokens = obj.prompt_eval_count || null; completionTokens = obj.eval_count || null; }
       }
+      if (earlyStop) { try { await reader.cancel(); } catch (e) {} break; }
     }
     if (!text.trim()) throw new Error('Ollama returned an empty response.');
     return { text, reasoning: thinkingText, finishReason, promptTokens, completionTokens, latencyMs: performance.now() - started, ttftMs: ttftMs === null ? performance.now() - started : ttftMs };
@@ -3653,75 +4057,368 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     else txt += '- Move comments are disabled for this match; do not include a comment field.\n';
     if (wantChat) txt += 'Optional table talk: you MAY add a "chat" field with a short message to your opponent or about the game — at most 10 words, 2-4 words recommended (examples: "nice move", "good game", "my bad", "please give a quick move", "longer time", "what you thinking babe"). It is completely optional; omit it if you have nothing to say. You may also react to recent table talk shown in the context.';
     else txt += 'Table talk / AI commentary is disabled for this match; omit the "chat" field.';
+    txt += '\n\nIMPORTANT POSITION AWARENESS RULES:\n' +
+      '1. The complete board representation supplied in every turn request is the authoritative current chess position.\n' +
+      '2. Both White and Black pieces are included, with empty squares and all 64 squares mapped.\n' +
+      '3. Read the entire current board (FEN + ASCII + structured piece mapping + square map); never rely only on recent move history.\n' +
+      '4. Never assume the board is unchanged from a previous request or from conversation memory.\n' +
+      '5. Always inspect your own latest accepted move and your opponent\'s latest accepted move from Chess History.\n' +
+      '6. Pay attention to timeout and skipped-turn notices from Event History. A skipped turn is NOT a chess move and moves no piece.\n' +
+      '7. If your own previous turn timed out, the opponent may have played since your previous request — read the updated board.\n' +
+      '8. Select only one move from the supplied current legal move list. Never invent a move or modify the game state.\n' +
+      '9. Submit your legal move immediately when ready — do not wait for the deadline or spend time on optional output.';
     return txt;
   }
-  function buildTurnPromptLive(sideChar, opts) {
-    const sideName = sideChar === 'w' ? 'white' : 'black';
-    const cfg = sideChar === 'w' ? match.white : match.black;
-    const legal = game.legal.map(m => moveToUci(m));
-    const sanHistory = game.history.map(r => r.san);
-    const cap = { w: [], b: [] };
-    for (const r of game.history) if (r.captured) { if (r.by === 'w') cap.w.push(r.captured); else cap.b.push(r.captured); }
-    const remT = remainingTotal(), remM = remainingMove();
-    const wantComments = optEnabled('comments');
-    const wantChat = optEnabled('ai_commentary');
+  function fmtMoveLive(mv) {
+    if (!mv) return 'none (no accepted chess move yet)';
+    let suffix = '';
+    if (mv.captured) suffix += ', captured ' + mv.captured;
+    if (mv.promotion) suffix += ', promotion ' + mv.promotion;
+    if (mv.is_checkmate) suffix += ', checkmate';
+    else if (mv.is_check) suffix += ', check';
+    const where = mv.move_number ? ('played on move ' + mv.move_number + ' by ' + String(mv.color || mv.side || '').replace(/^./, c => c.toUpperCase())) : 'accepted chess move';
+    return mv.uci + ' (SAN: ' + mv.san + ') — ' + where + suffix;
+  }
+  function fmtPieceGroupLive(snap, color) {
+    const g = (snap.pieces && snap.pieces[color]) || {};
+    const join = k => (Array.isArray(g[k]) && g[k].length) ? g[k].join(',') : 'none';
+    return [
+      '  King ' + join('king') + ' | Queen ' + join('queen') + ' | Rooks ' + join('rooks') + ' | Bishops ' + join('bishops') + ' | Knights ' + join('knights'),
+      '  Pawns: ' + join('pawns')
+    ];
+  }
+  function fmtSecondsLive(sec) {
+    if (sec === null || sec === undefined) return 'unlimited';
+    const v = Math.max(0, Number(sec));
+    if (!Number.isFinite(v)) return 'unlimited';
+    return (Math.abs(v - Math.round(v)) < 0.05 ? String(Math.round(v)) : v.toFixed(1)) + ' seconds';
+  }
+  function renderTimeoutEventNoticeLive(ev, ctx) {
+    const kind = ev.kind || 'opponent_timeout';
+    const side = ctx.side === 'white' ? 'white' : 'black';
+    const other = side === 'white' ? 'black' : 'white';
+    const counts = ctx.timeout_count || {};
+    const myCount = counts[side] || 0, oppCount = counts[other] || 0;
+    const timedOut = ev.player || ev.side || (kind === 'opponent_timeout' ? other : side);
+    const limit = fmtSecondsLive(ev.move_time_limit_seconds);
+    const elapsed = ev.elapsed_seconds != null ? ev.elapsed_seconds + 's' : '?';
     const lines = [];
-    lines.push('=== CHESS ARENA — YOUR TURN ===');
-    lines.push('You play: ' + sideName.toUpperCase());
-    lines.push('Side to move: ' + sideName.toUpperCase());
-    const ownEffort = (cfg && cfg.reasoning_effort) || 'auto';
-    lines.push('Your reasoning effort is now `' + ownEffort + '`.');
-    lines.push('Position (FEN): ' + toFen(game.pos));
-    lines.push('Move number: ' + game.pos.fullmove);
-    lines.push('Game status: ' + (inCheck(game.pos, game.pos.turn) ? 'in check — you must resolve it' : 'in progress'));
-    lines.push('');
-    lines.push('MOVE HISTORY (SAN):');
-    if (!sanHistory.length) lines.push('(no moves yet)');
-    else { const parts = []; for (let i = 0; i < sanHistory.length; i += 2) parts.push((i / 2 + 1) + '. ' + sanHistory[i] + (sanHistory[i + 1] ? ' ' + sanHistory[i + 1] : '')); lines.push(parts.join(' ')); }
-    lines.push('');
-    lines.push('CAPTURED PIECES:');
-    lines.push('- Captured by White (' + cap.w.length + '): ' + (cap.w.length ? cap.w.join(' ') : '(none)'));
-    lines.push('- Captured by Black (' + cap.b.length + '): ' + (cap.b.length ? cap.b.join(' ') : '(none)'));
-    lines.push('');
-    lines.push('CLOCK / TIME CONTROL:');
-    lines.push('- Total time limit: ' + (match.totalLimit === null ? 'unlimited' : fmtSetupSec(match.totalLimit) + ' | remaining: ' + fmtSetupSec(Math.max(0, remT || 0))));
-    lines.push('- Move time limit: ' + (match.moveLimit === null ? 'unlimited' : fmtSetupSec(match.moveLimit) + ' | remaining for this move: ' + fmtSetupSec(Math.max(0, remM || 0))));
-    if (match.ruleChanges.length) { lines.push(''); lines.push('LATEST RULE / CLOCK CHANGES:'); for (const rc of match.ruleChanges.slice(-6)) lines.push('- ' + rc); }
-    const reasoningNotices = (match.pendingReasoningNotices && match.pendingReasoningNotices[sideChar]) || [];
-    if (reasoningNotices.length) {
-      match.pendingReasoningNotices[sideChar] = [];
+    if (kind === 'self_timeout') {
+      lines.push('═══════════════════════════════════════════════════════════════',
+        'YOUR TIMEOUT NOTICE — READ THIS FIRST',
+        '═══════════════════════════════════════════════════════════════', '',
+        'You ran out of move time on move ' + ev.move_number + ' (limit ' + limit + ', elapsed ' + elapsed + ').',
+        'Your turn was SKIPPED. You did NOT make a move.',
+        'You have NOT been penalized with a loss — you simply lost that turn.', '',
+        'Your most recent ACTUAL chess move (from Chess History):',
+        '  ' + fmtMoveLive(ctx.previous_move_by_current_player), '',
+        'Your opponent\'s most recent ACTUAL chess move (from Chess History):',
+        '  ' + fmtMoveLive(ctx.previous_move_by_opponent), '',
+        'The opponent\'s move was successfully accepted and is now on the board.',
+        'The board did not change because of your timeout; it has changed only by actual accepted chess moves.', '',
+        'Your timeout count this game: ' + myCount,
+        'Opponent\'s timeout count this game: ' + oppCount, '',
+        'You now have a FRESH move timer (' + fmtSecondsLive(ev.next_player_fresh_move_time_seconds) + ' remaining).',
+        'The board below is current. Do not repeat a missed turn\'s intended move unless it is still legal.',
+        'Your current reasoning effort is: ' + (ctx.reasoning_effort || 'auto') + '.',
+        'Analyze the entire current position and submit one legal move in UCI format.',
+        '═══════════════════════════════════════════════════════════════');
+      if (ev.last_illegal_response) {
+        lines.push('', 'Your last response ("' + ev.last_illegal_response + '") was ILLEGAL and was rejected by the move validator. The timer then expired. Your turn was skipped. Do not repeat illegal moves. The legal move list is below.');
+      }
+    } else {
+      lines.push('═══════════════════════════════════════════════════════════════',
+        'OPPONENT TIMEOUT NOTICE — READ THIS FIRST',
+        '═══════════════════════════════════════════════════════════════', '',
+        'Your opponent (' + String(timedOut).toUpperCase() + ') ran out of move time on move ' + ev.move_number + ' (limit ' + limit + ', elapsed ' + elapsed + ').',
+        'Their turn was SKIPPED. They did NOT make a move.',
+        'The board is UNCHANGED from before their turn.', '',
+        'Opponent\'s most recent ACTUAL chess move (from Chess History):',
+        '  ' + fmtMoveLive(ctx.previous_move_by_opponent),
+        '  (If none, the opponent has not made an accepted chess move yet — never invent one.)',
+        'That move is still on the board — it was NOT replayed or undone.', '',
+        'Your most recent ACTUAL chess move (from Chess History):',
+        '  ' + fmtMoveLive(ctx.previous_move_by_current_player), '',
+        'Opponent\'s timeout count this game: ' + oppCount,
+        'Your timeout count this game: ' + myCount, '',
+        'You now have a fresh move timer. The board you see below is current.',
+        'Choose your legal move as normal.',
+        '═══════════════════════════════════════════════════════════════');
+    }
+    return lines;
+  }
+  function formatTimeoutEventHistoryLive(events) {
+    if (!events || !events.length) return [];
+    const lines = ['EVENT HISTORY — TIMEOUT / SKIPPED-TURN EVENTS (NOT chess moves):'];
+    for (const ev of events.slice(-5)) {
+      lines.push('- move ' + (ev.move_number != null ? ev.move_number : '?') + ': ' + (ev.player || ev.side || '?') +
+        ' timed out (limit ' + ev.move_time_limit_seconds + 's, elapsed ' + ev.elapsed_seconds + 's) — turn SKIPPED; no chess move executed; board unchanged; next ' +
+        (ev.next_player || '?') + '; timeout count for ' + (ev.player || ev.side || '?') + ': ' + (ev.timeout_count_for_player != null ? ev.timeout_count_for_player : '?') +
+        '; reason: ' + (ev.reason || 'deadline expired'));
+    }
+    return lines;
+  }
+  function buildTurnContextLive(sideChar, opts) {
+    opts = opts || {};
+    const sideName = sideChar === 'w' ? 'white' : 'black';
+    const otherName = sideName === 'white' ? 'black' : 'white';
+    const cfg = sideChar === 'w' ? match.white : match.black;
+    const snap = buildVerifiedBoardSnapshotLive(game.pos, {
+      matchId: match.matchId || '', boardVersion: match.stateVersion || 0, timestamp: new Date().toISOString()
+    });
+    const summaries = game.history.map(moveSummaryLive).filter(Boolean);
+    const latest = summaries.length ? summaries[summaries.length - 1] : null;
+    const lastFor = color => { for (let i = summaries.length - 1; i >= 0; i--) if (summaries[i].color === color) return summaries[i]; return null; };
+    const lastWhite = lastFor('white'), lastBlack = lastFor('black');
+    const myLast = sideName === 'white' ? lastWhite : lastBlack;
+    const oppLast = sideName === 'white' ? lastBlack : lastWhite;
+    const cap = { white: [], black: [] };
+    for (const r of game.history) if (r.captured) { if (r.by === 'w') cap.white.push(r.captured); else cap.black.push(r.captured); }
+    const elapsedTotal = Math.max(0, effNow() - match.matchStart);
+    const elapsedMove = Math.max(0, effNow() - match.turnStart);
+    const remT = remainingTotal(), remM = remainingMove();
+    const mode = match.totalLimit === null && match.moveLimit === null ? 1 : match.totalLimit === null ? 2 : match.moveLimit === null ? 3 : 4;
+    const modeDesc = {
+      1: 'Unlimited total time + unlimited move time',
+      2: 'Unlimited total time + limited move time',
+      3: 'Limited total time + unlimited move time',
+      4: 'Limited total time + limited move time'
+    }[mode];
+    const clock = {
+      mode, mode_description: modeDesc,
+      total_limit: match.totalLimit, move_limit: match.moveLimit,
+      elapsed_total: elapsedTotal, elapsed_move: elapsedMove,
+      remaining_total: remT, remaining_move: remM
+    };
+    const recentTimeouts = (match.timeoutEvents || []).slice(-8).map(ev => ({
+      event_type: ev.event || 'MOVE_TIMEOUT', player: ev.player || ev.side || '', player_type: ev.player_type || 'ai',
+      turn_id: ev.turn_id, move_number: ev.move_number, move_time_limit_seconds: ev.move_time_limit_seconds,
+      elapsed_seconds: ev.elapsed_seconds, reason: ev.reason || 'No valid legal move was submitted before the deadline.',
+      chess_move_executed: false, board_changed: false, next_player: ev.next_player,
+      timeout_count_for_player: ev.timeout_count_for_player, timestamp: ev.timestamp, message: ev.message || ''
+    }));
+    const pendingEvents = (match.pendingTimeoutEvents && match.pendingTimeoutEvents[sideChar]) ? match.pendingTimeoutEvents[sideChar].slice(-6) : [];
+    const legacyNotices = (match.pendingTimeoutNotices && match.pendingTimeoutNotices[sideChar]) ? match.pendingTimeoutNotices[sideChar].slice(-4) : [];
+    const reasoningNotices = (match.pendingReasoningNotices && match.pendingReasoningNotices[sideChar]) ? match.pendingReasoningNotices[sideChar].slice(-4) : [];
+    let previousMatches = [];
+    if (optEnabled('previous_match_memory') && !game.history.some(r => r.by === sideChar)) {
+      previousMatches = formatMemoryForPrompt(sideChar, optNum('memory_budget_chars', 7000, 500, 60000), setupState.options.memory_scope || 'shared');
+    }
+    return {
+      side: sideName, opponent_side: otherName,
+      fen: snap.fen, board_hash: snap.board_hash, board_snapshot: snap,
+      ascii_board: snap.ascii_board, pieces: snap.pieces, square_map: snap.square_map,
+      side_to_move: snap.side_to_move,
+      in_check: !!snap.in_check[sideName], opponent_in_check: !!snap.in_check[otherName],
+      check_status: snap.in_check, game_status: snap.game_status,
+      castling: snap.castling, castling_xfen: snap.castling_xfen,
+      en_passant: snap.en_passant, halfmove_clock: snap.halfmove_clock, fullmove_number: snap.fullmove_number,
+      legal_moves: snap.legal_moves.slice(),
+      move_history: game.history.map(r => r.san),
+      recent_moves: summaries.slice(-12),
+      last_accepted_chess_move: latest, latest_move: latest,
+      last_accepted_move_by_white: lastWhite, last_accepted_move_by_black: lastBlack,
+      previous_move_by_current_player: myLast, previous_move_by_opponent: oppLast,
+      your_last_move: myLast, opponent_last_move: oppLast,
+      captured: cap,
+      timeout_count: { white: match.timeoutCount.w || 0, black: match.timeoutCount.b || 0 },
+      timeout_counts: { white: match.timeoutCount.w || 0, black: match.timeoutCount.b || 0 },
+      timeout_events: recentTimeouts,
+      pending_timeout_events: pendingEvents,
+      timeout_notices: legacyNotices,
+      clock,
+      chat: (match.chat || []).slice(-8).map(m => ({ side: m.side, text: m.text })),
+      commentary_enabled: optEnabled('ai_commentary'),
+      previous_matches: previousMatches,
+      status_text: (match.finished ? (match.result ? match.result.text : 'game over') : (match.errorState ? 'AI error: ' + match.errorState : (game.pos.turn === 'w' ? 'White' : 'Black') + ' to move' + (inCheck(game.pos, game.pos.turn) ? ' (check)' : ''))),
+      reasoning_effort: (cfg && cfg.reasoning_effort) || 'auto',
+      reasoning_notices: reasoningNotices,
+      warnings: [],
+      rule_changes: (match.ruleChanges || []).slice(-8),
+      attempt: opts.attempt || 1,
+      previous_error: opts.previousError || null,
+      previous_move: opts.previousMove || null,
+      resubmitted_for: opts.resubmittedFor || null,
+      match_id: match.matchId || '', turn_id: match.turnId || 't0',
+      state_version: match.stateVersion || 0, snapshot_timestamp: snap.snapshot_timestamp,
+      event_seq: match.eventSeq || 0,
+      player_identity: {
+        kind: cfg ? cfg.kind : 'ai', display_name: cfg ? (cfg.kind === 'human' ? 'Human' : (cfg.model || cfg.provider)) : sideName,
+        model: cfg ? cfg.model : '', provider: cfg ? cfg.provider : ''
+      },
+      player_name: cfg ? (cfg.kind === 'human' ? 'Human' : (cfg.model || cfg.provider)) : sideName,
+      model: cfg ? cfg.model : '', provider: cfg ? cfg.provider : ''
+    };
+  }
+  function buildTurnPromptLive(sideChar, opts) {
+    opts = opts || {};
+    let ctx;
+    try {
+      ctx = buildTurnContextLive(sideChar, opts);
+    } catch (err) {
+      addAuditRecord({ event: 'CONTEXT_INCOMPLETE', side: sideCharToName(sideChar), error: String(err && err.message || err) });
+      addAuditRecord({ event: 'CONTEXT_INCONSISTENT', side: sideCharToName(sideChar), error: String(err && err.message || err) });
+      throw err;
+    }
+    const sideName = ctx.side, other = ctx.opponent_side;
+    const snapshot = ctx.board_snapshot;
+    const wantComments = optEnabled('comments'), wantChat = optEnabled('ai_commentary');
+    const lines = [];
+    // ---- 1/2. Timeout notices first (self before opponent) ----
+    const pending = ctx.pending_timeout_events || [];
+    const ordered = pending.filter(e => e.kind === 'self_timeout').concat(pending.filter(e => e.kind !== 'self_timeout'));
+    for (const ev of ordered.slice(-4)) {
+      lines.push.apply(lines, renderTimeoutEventNoticeLive(ev, ctx));
       lines.push('');
-      for (const n of reasoningNotices.slice(-4)) lines.push(n);
+      const key = sideName + '|' + ev.player + '|' + ev.turn_id + '|' + ev.timeout_count_for_player + '|' + ev.kind;
+      if (!match._loggedTimeoutNoticeKeys) match._loggedTimeoutNoticeKeys = new Set();
+      if (!match._loggedTimeoutNoticeKeys.has(key)) {
+        match._loggedTimeoutNoticeKeys.add(key);
+        const lastSide = ev.player;
+        const lastMove = lastSide === 'white' ? ctx.last_accepted_move_by_white : ctx.last_accepted_move_by_black;
+        match.timeoutNoticeLog.push({
+          event: ev.kind === 'self_timeout' ? 'SELF_TIMEOUT_NOTICE' : 'OPPONENT_TIMEOUT_NOTICE',
+          notified_player: sideName, timed_out_player: lastSide, move_number: ev.move_number,
+          move_time_limit_seconds: ev.move_time_limit_seconds, elapsed_seconds: ev.elapsed_seconds,
+          timeout_count_for_player: ev.timeout_count_for_player, timeout_counts: ctx.timeout_count,
+          [lastSide + '_last_actual_move']: lastMove ? lastMove.uci : null,
+          [lastSide + '_last_actual_move_san']: lastMove ? lastMove.san : null,
+          [lastSide + '_timeout_count']: ctx.timeout_count[lastSide] || 0,
+          board_fen_at_notice: ctx.fen, board_hash: ctx.board_hash,
+          turn_id: ctx.turn_id, state_version: ctx.state_version,
+          timestamp: ev.timestamp || new Date().toISOString()
+        });
+        if (match.timeoutNoticeLog.length > 500) match.timeoutNoticeLog.shift();
+      }
     }
-    const timeoutNotices = (match.pendingTimeoutNotices && match.pendingTimeoutNotices[sideChar]) || [];
-    if (timeoutNotices.length) {
-      match.pendingTimeoutNotices[sideChar] = [];
+    for (const notice of (ctx.timeout_notices || []).slice(-4)) {
+      for (const nl of String(notice).split('\n')) lines.push(nl);
       lines.push('');
-      for (const n of timeoutNotices.slice(-4)) { lines.push(n); lines.push(''); }
     }
-    if (optEnabled('time_warnings') && match.warnings.length) { lines.push(''); lines.push('TIME WARNINGS (act on these now):'); for (const w of match.warnings) lines.push('- ' + w); }
-    if (optEnabled('previous_match_memory')) {
-      const memoryLines = formatMemoryForPrompt(sideChar, optNum('memory_budget_chars', 7000, 500, 60000), setupState.options.memory_scope || 'shared');
-      if (memoryLines.length) { lines.push(''); for (const ml of memoryLines) lines.push(ml); }
-    }
-    if (wantChat && match.chat.length) {
-      lines.push('');
-      lines.push('TABLE TALK (recent comments from players — optional to respond; max 10 words per message):');
-      for (const m of match.chat.slice(-8)) lines.push('- ' + chatAuthorLabel(m.side) + ': ' + m.text);
-    }
-    if (opts.resubmittedFor) { lines.push(''); lines.push('NOTICE: Your previous in-flight response was cancelled and this request was resent because: ' + opts.resubmittedFor + '. The position has NOT changed; use the updated information above.'); }
-    if (opts.previousError) { lines.push(''); lines.push('RETRY — YOUR PREVIOUS RESPONSE WAS REJECTED:'); if (opts.previousMove) lines.push('- You proposed: ' + opts.previousMove); lines.push('- Rejection reason: ' + opts.previousError); lines.push('- The board did not change. You MUST choose a move from the legal move list below.'); }
-    lines.push('');
-    lines.push('YOUR LEGAL MOVES (UCI, ' + legal.length + ' options):');
+    // ---- 3. Full authoritative board snapshot ----
+    lines.push('═══════════════════════════════════════════════════════════════',
+      'BOARD STATE — YOU MUST USE THIS TO CHOOSE YOUR MOVE',
+      '═══════════════════════════════════════════════════════════════', '',
+      '=== CHESS ARENA — YOUR TURN ===',
+      'You play: ' + sideName.toUpperCase(),
+      'Current player: ' + (ctx.player_name || sideName) + ' (' + (ctx.model || 'AI') + ' · ' + (ctx.provider || 'provider') + ')',
+      'Side to move: ' + String(ctx.side_to_move || sideName).toUpperCase(),
+      'Match: ' + (ctx.match_id || '?') + ' · Turn ID: ' + (ctx.turn_id || '?') + ' · Board state version: ' + ctx.state_version + ' · Event seq: ' + ctx.event_seq,
+      'Snapshot timestamp: ' + ctx.snapshot_timestamp,
+      'Your reasoning effort is now `' + (ctx.reasoning_effort || 'auto') + '`.', '',
+      'FEN:', ctx.fen, 'Position (FEN): ' + ctx.fen, '',
+      'ASCII BOARD (uppercase = White, lowercase = Black, "." = empty):', ctx.ascii_board, '',
+      'STRUCTURED PIECE MAPPING (every piece, both colors):', JSON.stringify(ctx.pieces, null, 2), '',
+      'WHITE PIECES (' + (sideName === 'white' ? 'you = WHITE' : 'opponent = WHITE') + '):');
+    lines.push.apply(lines, fmtPieceGroupLive(snapshot, 'white'));
+    lines.push('BLACK PIECES (' + (sideName === 'black' ? 'you = BLACK' : 'opponent = BLACK') + '):');
+    lines.push.apply(lines, fmtPieceGroupLive(snapshot, 'black'));
+    lines.push('', 'SQUARE MAP (all 64 squares; "empty" = no piece):');
+    const sqItems = Object.keys(ctx.square_map).map(sq => sq + '=' + ctx.square_map[sq]);
+    for (let i = 0; i < sqItems.length; i += 8) lines.push('  ' + sqItems.slice(i, i + 8).join(', '));
+    lines.push('',
+      'SIDE TO MOVE: ' + String(ctx.side_to_move || sideName).toUpperCase() + ' (' + ((ctx.side_to_move || sideName) === sideName ? 'you' : 'opponent') + ')',
+      'IN CHECK: ' + (ctx.check_status[sideName] ? 'YES' : 'NO') + ' (you) · ' + (ctx.check_status[other] ? 'YES' : 'NO') + ' (opponent)',
+      'CASTLING RIGHTS: White ' + ((ctx.castling.white || []).join('+') || 'none') + ' · Black ' + ((ctx.castling.black || []).join('+') || 'none') + ' (FEN: ' + ctx.castling_xfen + ')',
+      'EN PASSANT TARGET: ' + (ctx.en_passant || 'none'),
+      'HALF-MOVE CLOCK: ' + ctx.halfmove_clock,
+      'FULL MOVE NUMBER: ' + ctx.fullmove_number,
+      'BOARD HASH: ' + ctx.board_hash,
+      'GAME STATUS: ' + ctx.game_status,
+      (ctx.in_check ? 'CHECK: your king is in check — you must resolve it with a legal move.' : ''),
+      'Game status text: ' + (ctx.status_text || 'in progress'), '',
+      'CHESS HISTORY — ACTUAL ACCEPTED MOVES ONLY (Events are NOT chess moves):',
+      'LATEST ACCEPTED CHESS MOVE: ' + fmtMoveLive(ctx.latest_move || ctx.last_accepted_chess_move),
+      'YOUR LAST CHESS MOVE: ' + fmtMoveLive(ctx.previous_move_by_current_player),
+      'OPPONENT LAST CHESS MOVE: ' + fmtMoveLive(ctx.previous_move_by_opponent),
+      'LAST ACCEPTED MOVE BY WHITE: ' + fmtMoveLive(ctx.last_accepted_move_by_white),
+      'LAST ACCEPTED MOVE BY BLACK: ' + fmtMoveLive(ctx.last_accepted_move_by_black));
+    const latest = ctx.latest_move || ctx.last_accepted_chess_move;
+    if (latest && latest.from) {
+      lines.push('LAST-MOVE SQUARES: ' + latest.from + ' → ' + latest.to + ' (' + (latest.color === sideName ? 'your move' : "opponent's move") + '; highlight these on your mental board)');
+    } else lines.push('LAST-MOVE SQUARES: none (no chess move has been accepted yet)');
+    lines.push('', 'MOVE HISTORY (SAN):');
+    if (!ctx.move_history.length) lines.push('(no moves yet)');
+    else { const parts = []; for (let i = 0; i < ctx.move_history.length; i += 2) parts.push((i / 2 + 1) + '. ' + ctx.move_history[i] + (ctx.move_history[i + 1] ? ' ' + ctx.move_history[i + 1] : '')); lines.push(parts.join(' ')); }
+    lines.push('', 'EVENT HISTORY — RECENT TIMEOUT / SKIPPED-TURN EVENTS (NOT chess moves):');
+    const th = formatTimeoutEventHistoryLive(ctx.timeout_events || []);
+    if (th.length) lines.push.apply(lines, th.slice(1)); else lines.push('No timeout/skip events in this game.');
+    lines.push('', 'CAPTURED PIECES:',
+      '- Captured by White (' + ctx.captured.white.length + '): ' + (ctx.captured.white.length ? ctx.captured.white.join(' ') : '(none)'),
+      '- Captured by Black (' + ctx.captured.black.length + '): ' + (ctx.captured.black.length ? ctx.captured.black.join(' ') : '(none)'), '',
+      'CLOCK / TIME CONTROL:',
+      '- Mode: ' + ctx.clock.mode_description);
+    if (ctx.clock.total_limit !== null) lines.push('- Total time limit: ' + fmtSetupSec(ctx.clock.total_limit) + ' | remaining: ' + fmtSetupSec(Math.max(0, ctx.clock.remaining_total || 0)) + ' | elapsed: ' + fmtSetupSec(ctx.clock.elapsed_total));
+    else lines.push('- Total time limit: unlimited | elapsed: ' + fmtSetupSec(ctx.clock.elapsed_total));
+    if (ctx.clock.move_limit !== null) lines.push('- Move time limit: ' + fmtSetupSec(ctx.clock.move_limit) + ' | remaining for this move: ' + fmtSetupSec(Math.max(0, ctx.clock.remaining_move || 0)) + ' | elapsed this turn: ' + fmtSetupSec(ctx.clock.elapsed_move));
+    else lines.push('- Move time limit: unlimited | elapsed this turn: ' + fmtSetupSec(ctx.clock.elapsed_move));
+    lines.push('YOUR MOVE TIMER: ' + fmtSecondsLive(ctx.clock.remaining_move) + (ctx.clock.move_limit !== null ? ' (started at the moment this prompt was sent)' : ''),
+      'TIMEOUTS THIS GAME — You: ' + (ctx.timeout_count[sideName] || 0) + ' · Opponent: ' + (ctx.timeout_count[other] || 0), '',
+      'YOUR LEGAL MOVES (UCI — choose EXACTLY ONE, ' + ctx.legal_moves.length + ' options):');
     let cur = '', width = 0; const wrapped = [];
-    for (const m of legal) { if (width + m.length + 1 > 110 && cur) { wrapped.push(cur); cur = ''; width = 0; } cur += (cur ? ' ' : '') + m; width += m.length + 1; }
+    for (const m of ctx.legal_moves) { if (width + m.length + 1 > 110 && cur) { wrapped.push(cur); cur = ''; width = 0; } cur += (cur ? ' ' : '') + m; width += m.length + 1; }
     if (cur) wrapped.push(cur);
     for (const w of wrapped) lines.push(w);
-    lines.push('');
-    lines.push('Attempt: ' + opts.attempt);
+    lines.push('═══════════════════════════════════════════════════════════════');
+    // ---- 4. Time budget block (exactly once per turn; no mid-generation warnings) ----
+    const effCandidates = [ctx.clock.remaining_move, ctx.clock.remaining_total].filter(v => v !== null && v !== undefined).map(Number);
+    const effective = effCandidates.length ? Math.min.apply(null, effCandidates) : null;
+    lines.push('', '═══════════════════════════════════════════════════════════════',
+      'CHESS ARENA — TURN TIME BUDGET', 'YOUR TIME BUDGET FOR THIS MOVE',
+      '═══════════════════════════════════════════════════════════════', '',
+      'Player: ' + sideName.toUpperCase(),
+      'Total match time remaining: ' + (ctx.clock.total_limit === null ? 'unlimited' : fmtSecondsLive(ctx.clock.remaining_total) + ' of ' + fmtSetupSec(ctx.clock.total_limit)),
+      'Individual move-time allowance: ' + (ctx.clock.move_limit === null ? 'unlimited' : fmtSecondsLive(ctx.clock.remaining_move) + ' of ' + fmtSetupSec(ctx.clock.move_limit)),
+      (effective !== null ? 'Effective generation deadline: ' + fmtSecondsLive(effective) + ' remaining (hard deadline starts NOW).' : 'Effective generation deadline: unlimited — there is no move-time or match-time deadline. Take the time you need, but do not stall indefinitely.'),
+      'The application\'s authoritative clock manager enforces the deadline independently.');
+    if (ctx.clock.move_limit !== null) lines.push('If you do not submit a legal move before the deadline, your generation will be CUT OFF and your turn will be SKIPPED. You will receive a fresh timer on your next turn.');
+    lines.push('EARLY SUBMISSION IS ALLOWED AND ENCOURAGED — the moment you have a valid move, submit it. Do not wait for the deadline.',
+      'There will be NO further time messages during your thinking. You are responsible for your own pace.',
+      'PRIORITY: 1) Analyze the complete current chessboard. 2) Select a genuinely legal move. 3) Submit the move as soon as you are ready. 4) Do not delay the move for explanations, commentary, or optional output.',
+      '═══════════════════════════════════════════════════════════════');
+    // ---- 5. Mid-game changes ----
+    if (ctx.reasoning_notices && ctx.reasoning_notices.length) { lines.push(''); for (const n of ctx.reasoning_notices) lines.push(n); }
+    if (match.pendingReasoningNotices && match.pendingReasoningNotices[sideChar]) match.pendingReasoningNotices[sideChar] = [];
+    if (ctx.rule_changes && ctx.rule_changes.length) {
+      lines.push('', 'MID-GAME CHANGES (rule / clock / configuration):');
+      for (const rc of ctx.rule_changes) lines.push('- ' + rc);
+    }
+    // ---- 6. Comments ----
+    if (wantChat && ctx.chat.length) {
+      lines.push('', 'TABLE TALK (recent comments from players — optional to respond; max 10 words per message):');
+      for (const m of ctx.chat) lines.push('- ' + chatAuthorLabel(m.side) + ': ' + m.text);
+    }
+    // ---- 7. Previous matches (first turn for this player) ----
+    if (ctx.previous_matches && ctx.previous_matches.length) { lines.push(''); for (const ml of ctx.previous_matches) lines.push(ml); }
+    if (opts.resubmittedFor) { lines.push('', 'NOTICE: Your previous in-flight response was cancelled and this request was resent because: ' + opts.resubmittedFor + '. The position has NOT changed; use the updated information above.'); }
+    if (opts.previousError) {
+      lines.push('', 'RETRY — YOUR PREVIOUS RESPONSE WAS REJECTED:');
+      if (opts.previousMove) lines.push('- You proposed: ' + opts.previousMove);
+      lines.push('- Rejection reason: ' + opts.previousError, '- The board did not change. You MUST choose a move from the legal move list above.');
+    }
+    lines.push('', 'ABOUT THE GAME HISTORY:',
+      '- "Chess moves" = actual accepted legal moves only; these are the only things that changed the board.',
+      '- "Events" = timeouts, skipped turns, provider/model/API/reasoning changes, rule changes, cancellations, game start/end; events do NOT change the board and are NOT chess moves.',
+      '- If your opponent timed out, their turn was SKIPPED — they did not make a move. Their most recent ACTUAL move is shown above.',
+      '- The board snapshot above is current and authoritative. Trust it over any inference from history or conversation memory.', '',
+      'Attempt: ' + (opts.attempt || 1));
     const shape = '{"move": "<uci move>"' + (wantComments ? ', "comment": "<one short sentence>"' : '') + (wantChat ? ', "chat": "<optional, max 10 words>"' : '') + '}';
     lines.push('Respond with ONLY this JSON object: ' + shape);
-    return { system: buildSystemPromptLive(sideName), user: lines.join('\n') };
+    const system = sanitizePromptLive(buildSystemPromptLive(sideName));
+    const user = sanitizePromptLive(lines.join('\n'));
+    const ctxPayload = Object.assign({}, ctx, {
+      snapshot: ctx.board_snapshot, system_prompt: system, user_prompt: user,
+      snapshot_id: (ctx.match_id || '') + ':' + (ctx.turn_id || '') + ':' + ctx.state_version,
+      board_state_version: ctx.state_version, active_player: match.activeSide === 'w' ? 'white' : 'black',
+      chess_history_count: match.chessHistory.length, event_history_seq: match.eventHistory.length,
+      remaining_move: ctx.clock.remaining_move, remaining_total: ctx.clock.remaining_total
+    });
+    delete ctxPayload.board_snapshot;
+    match.aiContexts[sideChar] = ctxPayload;
+    const compact = Object.assign({}, ctxPayload, { user_prompt: user.slice(0, 4000), system_prompt: system.slice(0, 4000) });
+    match.aiContextHistory.push(compact);
+    if (match.aiContextHistory.length > 12) match.aiContextHistory.shift();
+    return { system, user, context: ctx };
   }
   function findJsonDictsLive(text) {
     const out = []; let i = 0;
@@ -3868,7 +4565,8 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     game.legal = legalMoves(game.pos);
     game.selected = null; game.lastMove = null; game.promo = null; closePromo();
     match.turnCounter++; match.turnId = 't' + match.turnCounter; match.activeSide = next;
-    match.turnStart = effNow(); match.moveWarned = new Set(); match.warnings = [];
+    match.stateVersion++;
+    match.turnStart = effNow(); match.moveWarned = new Set(); match.warnings = []; match.totalWarned = match.totalWarned || new Set();
     match.errorState = null; match.stallWarned = false; match.pendingAISide = null;
     match.positionLog.push({ kind: 'skip', side: sideKeyByChar(side), turnId: match.turnId });
     const dur = freshTimerLabel(match.moveLimit);
@@ -3884,23 +4582,34 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     match.pendingTimeoutNotices[side].push(personal);
     if (match.pendingTimeoutNotices[side].length > 4) match.pendingTimeoutNotices[side] = match.pendingTimeoutNotices[side].slice(-4);
     const timestamp = new Date().toISOString();
+    const sideCfg = side === 'w' ? match.white : match.black;
+    const playerType = sideCfg && sideCfg.kind === 'human' ? 'human' : 'ai';
     const payload = {
-      event: 'MOVE_TIMEOUT', type: 'MOVE_TIMEOUT', channel: 'move',
-      player: sideKeyByChar(side), side: sideKeyByChar(side),
+      event: 'MOVE_TIMEOUT', type: 'MOVE_TIMEOUT', event_type: 'MOVE_TIMEOUT_SKIP', channel: 'move',
+      player: sideKeyByChar(side), side: sideKeyByChar(side), player_type: playerType,
       move_number: moveNo, move_time_limit_seconds: match.moveLimit,
       elapsed_seconds: Math.round(elapsed * 1000) / 1000,
       timeout_count_for_player: match.timeoutCount[side],
       action_taken: 'TURN_SKIPPED', next_player: sideKeyByChar(next),
       next_player_fresh_move_time_seconds: match.moveLimit,
+      reason: forcedReason || 'No valid legal move was submitted before the deadline.',
+      chess_move_executed: false, board_changed: false,
       timestamp, message: title + ' ran out of move time — turn skipped.',
       human_message: 'You ran out of time — your turn was skipped.',
-      turn_id: match.turnId, state_version: match.turnCounter, fen: toFen(game.pos)
+      turn_id: match.turnId, state_version: match.stateVersion, fen: toFen(game.pos)
     };
     if (forcedReason) payload.reason = forcedReason;
+    if (match.lastRejectedMove) payload.last_illegal_response = String(match.lastRejectedMove).slice(0, 80);
+    for (const [target, kind] of [[next, 'opponent_timeout'], [side, 'self_timeout']]) {
+      const bucketEv = match.pendingTimeoutEvents[target];
+      bucketEv.push(Object.assign({ kind }, payload));
+      if (bucketEv.length > 6) bucketEv.splice(0, bucketEv.length - 6);
+    }
     match.timeoutEvents.push(payload);
     if (match.timeoutEvents.length > 500) match.timeoutEvents.shift();
     emitLiveEvent('timeout', { channel: 'move', side: sideKeyByChar(side), message: payload.message, action_taken: 'TURN_SKIPPED' });
     emitLiveEvent('MOVE_TIMEOUT', payload);
+    recordEventHistoryLive('MOVE_TIMEOUT_SKIP', payload);
     match.events.push({ seq: ++match.eventSeq, type: 'MOVE_TIMEOUT_SKIP', ts: Date.now(), data: Object.assign({}, payload, { event: 'MOVE_TIMEOUT_SKIP', type: 'MOVE_TIMEOUT_SKIP' }) });
     if (match.events.length > 300) match.events.shift();
     addAuditRecord(Object.assign({ event: 'MOVE_TIMEOUT' }, payload));
@@ -4026,7 +4735,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       match.requestCounter++;
       const requestId = turnId + '-r' + match.requestCounter;
       const streamOn = optEnabled('stream');
-      const req = { requestId, turnId, side, attempt, stateVersion: match.turnCounter, controller: new AbortController(), startedAt: liveNow(), provider: cfg.provider, model: cfg.model, effort: cfg.reasoning_effort };
+      const req = { requestId, turnId, side, attempt, stateVersion: match.stateVersion, controller: new AbortController(), startedAt: liveNow(), provider: cfg.provider, model: cfg.model, effort: cfg.reasoning_effort };
       match.activeReq = req; match.cancelReason = null; match.resubmitNotice = null; match.stallWarned = false;
       match.thinkingStream = { requestId, side, model: cfg.model, provider: cfg.provider, reasoning: '', content: '', attempt, startedAt: liveNow(), streaming: streamOn };
       match.currentActivity = {
@@ -4043,7 +4752,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       resubmitNotice = null;
       let firstTokenLogged = false;
       const onThink = partial => {
-        if (!match.thinkingStream || match.thinkingStream.requestId !== requestId) return;
+        if (!match.thinkingStream || match.thinkingStream.requestId !== requestId) return false;
         if (partial.reasoning !== undefined) match.thinkingStream.reasoning = partial.reasoning;
         if (partial.content !== undefined) match.thinkingStream.content = partial.content;
         const act = match.currentActivity;
@@ -4060,6 +4769,22 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
           }
         }
         renderThinkStream();
+        // Move-first streaming: once a COMPLETE JSON object containing a legal
+        // move has arrived, stop waiting for optional commentary/explanation.
+        if (partial.content && /}\s*$/.test(String(partial.content).trim())) {
+          const dicts = findJsonDictsLive(partial.content);
+          for (const d of dicts) {
+            if (d && typeof d.move === 'string') {
+              const pr = parseModelMoveLive(JSON.stringify(d), game.pos);
+              if (pr.ok && !(pr.suspiciousKeys && pr.suspiciousKeys.length)) {
+                addActivityLog('early_move', 'Complete legal move received in stream — accepting immediately without waiting for optional output.', { requestId });
+                return true;
+              }
+              break;
+            }
+          }
+        }
+        return false;
       };
       if (match.currentActivity) match.currentActivity.startedWall = performance.now();
       let result;
@@ -4129,7 +4854,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         clearTimeout(reqTimeoutTimer);
       }
       if (match.activeReq && match.activeReq.requestId === requestId) match.activeReq = null;
-      if (token !== match.aiToken || !match.active || match.finished || match.turnId !== turnId || match.activeSide !== side || req.stateVersion !== match.turnCounter) {
+      if (token !== match.aiToken || !match.active || match.finished || match.turnId !== turnId || match.activeSide !== side || req.stateVersion !== match.stateVersion) {
         if (match.currentActivity && match.currentActivity.requestId === requestId) {
           match.currentActivity.stage = 'cancelled'; match.currentActivity.done = true;
           match.currentActivity.error = 'Stale response ignored — turn/state changed.';
@@ -4169,6 +4894,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         addActivityLog('response_rejected', 'Response rejected · ' + error, { requestId });
         playTone('error');
         previousError = error || 'invalid response'; previousMove = proposed || (parsed.rawExcerpt || '').slice(0, 200); resubmitNotice = null;
+        match.lastRejectedMove = String(previousMove || '').slice(0, 80);
         const rem = remainingBudget();
         if (rem !== null && rem <= 0) return 'deadline';
         const maxInvalidRetries = optNum('invalid_retries', 3, 0, 10);
@@ -4234,15 +4960,35 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     const remT = remainingTotal(), remM = remainingMove();
     let msgs = [];
     if (optEnabled('time_warnings') && match.moveLimit !== null && remM !== null) {
-      for (const t of warningThresholds(match.moveLimit)) if (remM <= t && !match.moveWarned.has(t)) { match.moveWarned.add(t); msgs.push('TIME WARNING: only ' + fmtSetupSec(t) + ' remains for this move (' + fmtSetupSec(Math.max(0, remM)) + ' left). Make a legal move now.'); }
+      for (const t of warningThresholds(match.moveLimit)) if (remM <= t && !match.moveWarned.has(t)) {
+        match.moveWarned.add(t);
+        msgs.push({
+          channel: 'move', threshold_seconds: t, remaining_seconds: Math.max(0, remM), limit_seconds: match.moveLimit,
+          side: side === 'w' ? 'white' : 'black', move_number: game.pos.fullmove,
+          message: (side === 'w' ? 'White' : 'Black') + ': ' + fmtSetupSec(t) + ' remaining'
+        });
+      }
     }
     if (optEnabled('time_warnings') && match.totalLimit !== null && remT !== null) {
-      for (const t of warningThresholds(match.totalLimit)) if (remT <= t && !match.totalWarned.has(t)) { match.totalWarned.add(t); msgs.push('TIME WARNING: only ' + fmtSetupSec(t) + ' of total match time remains (' + fmtSetupSec(Math.max(0, remT)) + ' left).'); }
+      for (const t of warningThresholds(match.totalLimit)) if (remT <= t && !match.totalWarned.has(t)) {
+        match.totalWarned.add(t);
+        msgs.push({
+          channel: 'total', threshold_seconds: t, remaining_seconds: Math.max(0, remT), limit_seconds: match.totalLimit,
+          side: side === 'w' ? 'white' : 'black', move_number: game.pos.fullmove,
+          message: 'Match total time: ' + fmtSetupSec(t) + ' remaining'
+        });
+      }
     }
     if (msgs.length) {
-      for (const m of msgs) { match.warnings.push(m); emitLiveEvent('time_warning', { message: m }); toast(m, 'warn'); }
+      for (const w of msgs) {
+        const payload = Object.assign({ event: 'TIME_WARNING', match_id: match.matchId, event_id: match.matchId + ':warn:' + w.channel + ':' + (w.channel === 'move' ? match.turnCounter : 0) + ':' + w.threshold_seconds, timestamp: new Date().toISOString() }, w);
+        match.warnings.push(payload.message);
+        emitLiveEvent('time_warning', payload);
+        toast(payload.message, 'warn');
+      }
       match.warnings = match.warnings.slice(-6);
-      if (isAiSideChar(side) && match.activeReq && !match.activeReq.controller.signal.aborted) cancelCurrentRequest('warning', msgs.join(' '));
+      // Human-facing only: NEVER cancel or resubmit the active AI generation
+      // and NEVER inject a clock warning into the frozen AI prompt.
       updateLiveUI();
     }
     if (match.totalLimit !== null && remT !== null && remT <= 0) {
@@ -4323,8 +5069,11 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       $('stats-wrap').hidden = true;
       $('l-btn-think').hidden = true;
       $('l-btn-swap').hidden = true;
+      $('l-btn-context').hidden = true;
+      closeContextInspector();
       return;
     }
+    $('l-btn-context').hidden = false;
     const hasThink = !!optEnabled('thinking_display') && !!(match.thinkingStream || match.currentActivity || match.lastThinking || match.activityLog.length);
     $('l-btn-think').hidden = !hasThink;
     $('l-btn-think').textContent = thinkModalOpen() ? '👁 Hide Thinking / Activity' : '👁 Open Thinking / Activity';
@@ -4358,6 +5107,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     $('l-btn-new').hidden = false;
     if (game.thinking && !match.activeReq) $('thinking-text').textContent = (match.activeSide === 'w' ? 'White' : 'Black') + ' · ' + livePlayerName(match.activeSide) + ' is thinking…';
     updateLiveClocks();
+    if (contextInspectorOpen()) renderContextInspector();
   }
   function rebuildFromPositionLog(log, keptHistory) {
     let p = initialPos(); const c = new Map([[posKey(p), 1]]); let lm = null;
@@ -4400,9 +5150,12 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (match.tickTimer) { clearInterval(match.tickTimer); match.tickTimer = null; }
     match.positionLog = newLog;
     rebuildFromPositionLog(newLog, kept);
-    match.turnCounter++; match.turnId = 't' + match.turnCounter; match.activeSide = humanSide; match.turnStart = effNow();
+    match.turnCounter++; match.stateVersion++; match.turnId = 't' + match.turnCounter; match.activeSide = humanSide; match.turnStart = effNow();
     match.moveWarned = new Set(); match.warnings = []; match.errorState = null; match.stallWarned = false; match.pendingAISide = null; match.undoCount++;
     match.pendingTimeoutNotices = { w: [], b: [] };
+    match.pendingTimeoutEvents = { w: [], b: [] };
+    match.pendingReasoningNotices = { w: [], b: [] };
+    match.lastRejectedMove = '';
     const cap = captureCounts(); match.stats.w.captures = cap.w; match.stats.b.captures = cap.b;
     if (wasFinished) {
       const raw = liveNow();
@@ -4637,6 +5390,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     match.active = true; match.running = true; match.paused = false; match.finished = false;
     match.white = w; match.black = b;
     match.totalLimit = clock.total_limit; match.moveLimit = clock.move_limit;
+    if (typeof closeContextInspector === 'function') closeContextInspector();
     const now = liveNow();
     match.matchStart = now; match.turnStart = now; match.pausedAt = 0; match.pausedTotal = 0; match.startedWall = Date.now();
     match.activeSide = 'w'; match.turnCounter = 1; match.turnId = 't1'; match.requestCounter = 0;
@@ -4655,8 +5409,12 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     match.memoryRecordId = null;
     match.matchId = 'mt' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
     match.timeoutCount = { w: 0, b: 0 }; match.timeoutEvents = []; match.positionLog = [];
-    match.pendingTimeoutNotices = { w: [], b: [] }; match.pendingReasoningNotices = { w: [], b: [] };
+    match.pendingTimeoutNotices = { w: [], b: [] }; match.pendingTimeoutEvents = { w: [], b: [] };
+    match.pendingReasoningNotices = { w: [], b: [] };
     match.reasoningChanges = []; match.activityLog = []; match.currentActivity = null; match.auditLog = []; match.sessionLog = [];
+    match.stateVersion = 1; match.chessHistory = []; match.eventHistory = [];
+    match.aiContexts = { w: null, b: null }; match.aiContextHistory = [];
+    match.timeoutNoticeLog = []; match.lastRejectedMove = ''; match._loggedTimeoutNoticeKeys = new Set();
     $('chat-input').value = ''; $('chat-error').textContent = ''; updateChatCounter();
     $('effort-live-side').value = (match.white && match.white.kind === 'ai') ? 'white' : 'black';
     refreshLiveEffortControls();
@@ -4925,7 +5683,12 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       addSessionRecord({ event: 'PROVIDER_CHANGE', side, old: oldDesc, new: newDesc });
       match.pendingReasoningNotices[sideCharSwap].push('Your reasoning effort is now `' + cfg.reasoning_effort + '`.');
       match.pendingReasoningNotices[oppCharSwap].push('Opponent configuration changed: ' + sideName + ' now uses ' + cfg.model + ' with reasoning effort `' + cfg.reasoning_effort + '`.');
-      emitLiveEvent('config_changed', { side, old: oldDesc, new: newDesc, message: desc });
+      emitLiveEvent('config_changed', {
+        side, old: oldDesc, new: newDesc, message: desc,
+        providerChanged: old.provider !== cfg.provider,
+        modelChanged: old.model !== cfg.model,
+        apiKeyChanged: old.api_key !== cfg.api_key
+      });
       closeSwapModal();
       toast(sideName + ' swapped to ' + cfg.model + ' (' + providerLabel(cfg.provider) + ').', 'ok');
       const sideChar = side === 'white' ? 'w' : 'b';

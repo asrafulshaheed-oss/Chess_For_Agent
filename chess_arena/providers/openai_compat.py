@@ -448,7 +448,8 @@ class OpenAICompatProvider(BaseProvider):
                 raise error_from_status(resp.status_code, body, resp.headers)
             lines = resp.aiter_lines()
             saw_sse = False
-            while True:
+            early_stop = False
+            while not early_stop:
                 now = loop()
                 if not got_progress:
                     remaining_wait = self.config.first_token_timeout - (now - started)
@@ -521,7 +522,9 @@ class OpenAICompatProvider(BaseProvider):
                         content_parts.append(content_piece)
                         chunks += 1
                         note_progress(True)
-                        req.emit_stream("content", content_piece)
+                        if req.emit_stream("content", content_piece):
+                            early_stop = True
+                            break
                     fr = choice.get("finish_reason")
                     if isinstance(fr, str) and fr:
                         finish_reason = fr

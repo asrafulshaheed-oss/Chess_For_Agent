@@ -856,28 +856,37 @@ async def test_late_response_after_pause_is_ignored(tmp_path, fake_clock):
         await ctrl.shutdown()
 
 
-# --------------------------------------------------------------- warnings to AI
-async def test_time_warning_cancels_and_resubmits_ai_with_updated_context(tmp_path, fake_clock):
-    white = HangingFirstProvider(
-        ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"),
-        ['{"move":"e2e4"}'],
-    )
-    black = provider_for("black-model", ['{"move":"e7e5"}', hang])
+# ------------------------------------------------- human-only warning milestones (new1)
+async def test_time_warning_does_not_interrupt_ai_generation_or_prompt(tmp_path, fake_clock):
+    white = HangingProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"))
+    black = provider_for("black-model")
     ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
     try:
-        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": 60})
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": 120})
         await ctrl.start()
-        await asyncio.wait_for(white.first_started.wait(), timeout=1)
-        fake_clock.advance(40)  # 20 seconds remain -> first warning threshold
+        await asyncio.wait_for(white.started.wait(), timeout=1)
+        initial_prompt = white.requests[0].user_prompt
+        assert initial_prompt.count("YOUR TIME BUDGET FOR THIS MOVE") == 1
+        # Cross the 60s and 30s human milestones while generation is active.
+        fake_clock.advance(60)  # 60s remain -> 60s milestone
         await ctrl._on_tick()
-        await wait_until(lambda: len(white.requests) >= 2)
-        prompt = white.requests[1].user_prompt
-        assert "TIME WARNING" in prompt
-        assert "20s" in prompt
-        assert "cancelled" in prompt.lower()
-        assert any(e["type"] == "time_warning" for e in ctrl.events)
-        await wait_until(lambda: len(ctrl.history) >= 1)
-        assert ctrl.history[0].san == "e4"
+        fake_clock.advance(30)  # 30s remain -> 30s milestone
+        await ctrl._on_tick()
+        await asyncio.sleep(0.05)
+        # No cancellation, no resubmit, no extra prompt, one budget block only.
+        assert len(white.requests) == 1
+        assert ctrl.active_request is not None and not ctrl.active_request.task.done()
+        assert ctrl.ai_task is not None and not ctrl.ai_task.done()
+        assert "TIME WARNING" not in white.requests[0].user_prompt
+        assert white.requests[0].user_prompt == initial_prompt
+        warn_events = [e for e in ctrl.events if e["type"] == "time_warning"]
+        assert [e["data"]["threshold_seconds"] for e in warn_events] == [60.0, 30.0]
+        assert all(e["data"]["event"] == "TIME_WARNING" for e in warn_events)
+        assert all(e["data"].get("event_id") for e in warn_events)
+        # Exactly once per milestone (tick again below threshold -> no duplicates).
+        fake_clock.advance(5)
+        await ctrl._on_tick()
+        assert len([e for e in ctrl.events if e["type"] == "time_warning"]) == 2
     finally:
         await ctrl.shutdown()
 

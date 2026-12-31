@@ -95,6 +95,9 @@ class StorageManager:
         self.session_path = self.logs_dir / "session.json"
         self.audit_path = self.logs_dir / "audit.jsonl"
         self.move_audit_path = self.logs_dir / "move_audit.jsonl"
+        self.chess_history_path = self.logs_dir / "chess_history.jsonl"
+        self.event_history_path = self.logs_dir / "event_history.jsonl"
+        self.timeout_events_path = self.logs_dir / "timeout_events.jsonl"
         self.match_history_path = self.logs_dir / "match_history.json"
         self.comments_path = self.logs_dir / "comments.json"
         self.matches_dir = self.logs_dir / "matches"
@@ -344,6 +347,129 @@ class StorageManager:
         except (OSError, ValueError, TypeError) as exc:
             self._record_error("append_move_audit", exc)
             return None
+
+    # ------------------------------------ dual history hash chains (chess/events)
+    def _read_jsonl_unlocked(self, path: Path) -> tuple[list[dict[str, Any]], list[str]]:
+        entries: list[dict[str, Any]] = []
+        errors: list[str] = []
+        if not path.exists():
+            return entries, errors
+        try:
+            raw_lines = path.read_text(encoding="utf-8").splitlines()
+        except OSError as exc:
+            self._record_error(f"load_{path.name}", exc)
+            return entries, [f"unreadable {path.name}: {exc}"]
+        for lineno, line in enumerate(raw_lines, start=1):
+            if not line.strip():
+                continue
+            try:
+                item = json.loads(line)
+            except (ValueError, json.JSONDecodeError):
+                errors.append(f"{path.name} line {lineno}: invalid JSON")
+                continue
+            if not isinstance(item, dict):
+                errors.append(f"{path.name} line {lineno}: not a JSON object")
+                continue
+            entries.append(item)
+        return entries, errors
+
+    def _verify_simple_chain_locked(
+        self, path: Path, required_fields: tuple[str, ...]
+    ) -> tuple[bool, str | None, list[dict[str, Any]]]:
+        entries, errors = self._read_jsonl_unlocked(path)
+        if errors:
+            return False, "; ".join(errors[:5]), entries
+        prev = GENESIS_MOVE_CHAIN_HASH
+        expected_seq = 1
+        for idx, entry in enumerate(entries):
+            lineno = idx + 1
+            missing = [f for f in required_fields if f not in entry]
+            if missing:
+                return False, f"{path.name} entry {lineno}: missing field(s) {', '.join(missing)}", entries
+            seq = entry.get("seq")
+            if not isinstance(seq, int) or isinstance(seq, bool) or seq != expected_seq:
+                return False, f"{path.name} entry {lineno}: sequence gap (expected {expected_seq}, got {seq!r})", entries
+            chain_hash = entry.get("chain_hash")
+            if not isinstance(chain_hash, str) or not chain_hash.startswith("sha256:"):
+                return False, f"{path.name} entry {lineno}: malformed chain_hash", entries
+            fields = {k: v for k, v in entry.items() if k != "chain_hash"}
+            expected_chain = _move_chain_hash(prev, fields)
+            if chain_hash != expected_chain:
+                return False, f"{path.name} entry {lineno}: chain hash mismatch (broken link)", entries
+            prev = chain_hash
+            expected_seq += 1
+        return True, None, entries
+
+    def _append_simple_chain(
+        self, path: Path, entry: dict[str, Any], required_fields: tuple[str, ...]
+    ) -> dict[str, Any] | None:
+        try:
+            with self._lock:
+                ok, err, entries = self._verify_simple_chain_locked(path, required_fields)
+                if not ok:
+                    self._record_error(f"append_{path.name}", RuntimeError(err or "broken chain"))
+                    return None
+                prev = entries[-1]["chain_hash"] if entries else GENESIS_MOVE_CHAIN_HASH
+                seq = (int(entries[-1]["seq"]) + 1) if entries else 1
+                fields = redact_obj({k: v for k, v in dict(entry).items() if k != "chain_hash"})
+                fields["seq"] = seq
+                fields.setdefault(
+                    "timestamp",
+                    _dt.datetime.now(_dt.timezone.utc).isoformat(),
+                )
+                fields["chain_hash"] = _move_chain_hash(prev, fields)
+                self.logs_dir.mkdir(parents=True, exist_ok=True)
+                with open(path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(fields, ensure_ascii=False, default=str) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+                return fields
+        except (OSError, ValueError, TypeError) as exc:
+            self._record_error(f"append_{path.name}", exc)
+            return None
+
+    def append_chess_history(self, entry: dict[str, Any]) -> dict[str, Any] | None:
+        """Append one accepted legal chess move to chess_history.jsonl."""
+        required = ("seq", "match_id", "side", "uci", "san", "fen_before", "fen_after", "chain_hash")
+        return self._append_simple_chain(self.chess_history_path, entry, required)
+
+    def verify_chess_history_chain(self) -> tuple[bool, str | None, list[dict[str, Any]]]:
+        required = ("seq", "match_id", "side", "uci", "san", "fen_before", "fen_after", "chain_hash")
+        with self._lock:
+            return self._verify_simple_chain_locked(self.chess_history_path, required)
+
+    def append_event_history(self, entry: dict[str, Any]) -> dict[str, Any] | None:
+        """Append one non-chess application event to event_history.jsonl."""
+        required = ("seq", "match_id", "event_type", "chain_hash")
+        saved = self._append_simple_chain(self.event_history_path, entry, required)
+        if saved is not None and saved.get("event_type") in (
+            "MOVE_TIMEOUT",
+            "TURN_SKIPPED",
+            "TOTAL_TIME_EXPIRED",
+        ):
+            self.append_timeout_event(saved)
+        return saved
+
+    def verify_event_history_chain(self) -> tuple[bool, str | None, list[dict[str, Any]]]:
+        required = ("seq", "match_id", "event_type", "chain_hash")
+        with self._lock:
+            return self._verify_simple_chain_locked(self.event_history_path, required)
+
+    def append_timeout_event(self, entry: dict[str, Any]) -> bool:
+        """Append one timeout/skip/notice record to timeout_events.jsonl."""
+        try:
+            with self._lock:
+                self.logs_dir.mkdir(parents=True, exist_ok=True)
+                rec = redact_obj(dict(entry))
+                rec.setdefault("timestamp", _dt.datetime.now(_dt.timezone.utc).isoformat())
+                with open(self.timeout_events_path, "a", encoding="utf-8") as fh:
+                    fh.write(json.dumps(rec, ensure_ascii=False, default=str) + "\n")
+                    fh.flush()
+                    os.fsync(fh.fileno())
+            return True
+        except (OSError, ValueError, TypeError) as exc:
+            self._record_error("append_timeout_event", exc)
+            return False
 
     def write_tamper_alert(self, reason: str, details: dict[str, Any] | None = None) -> str:
         """Write ``progress/ALERT_TAMPER.md`` and return its path string."""
