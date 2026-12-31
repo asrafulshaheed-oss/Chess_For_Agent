@@ -46,6 +46,7 @@ class StorageManager:
         self.game_state_path = self.logs_dir / "game_state.json"
         self.session_path = self.logs_dir / "session.json"
         self.audit_path = self.logs_dir / "audit.jsonl"
+        self.match_history_path = self.logs_dir / "match_history.json"
         self._lock = threading.Lock()
 
     def save_state(self, state: dict[str, Any]) -> None:
@@ -100,6 +101,20 @@ class StorageManager:
         except OSError:
             pass
         return events
+
+    def load_match_history(self) -> list[dict[str, Any]]:
+        try:
+            data = json.loads(self.match_history_path.read_text(encoding="utf-8"))
+            return data if isinstance(data, list) else []
+        except (OSError, ValueError, json.JSONDecodeError):
+            return []
+
+    def save_match_history(self, history: list[dict[str, Any]]) -> None:
+        try:
+            with self._lock:
+                atomic_write_json(self.match_history_path, redact_obj(history))
+        except OSError:
+            pass
 
     def log_model_call(self, request_id: str, side: str, record: dict[str, Any]) -> None:
         """Persist a forensic record of one model call (secrets redacted)."""

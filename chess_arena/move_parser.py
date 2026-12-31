@@ -23,7 +23,14 @@ ALLOWED_JSON_KEYS = {
     "comment",
     "explanation",
     "reasoning",
+    "chat",
+    "message",
+    "say",
+    "trash_talk",
+    "taunt",
 }
+CHAT_KEYS = ("chat", "message", "say", "trash_talk", "taunt")
+MAX_CHAT_WORDS = 10
 MOVE_KEYS = ("move", "move_uci", "best_move", "uci")
 SUSPICIOUS_KEYS = {
     "undo",
@@ -60,6 +67,7 @@ class ParseResult:
     move_uci: str | None = None
     san: str | None = None
     comment: str = ""
+    chat: str = ""
     error: str | None = None
     error_kind: str | None = None  # empty | no_move | missing_move | bad_format | illegal
     extracted_via: str | None = None
@@ -73,12 +81,30 @@ class ParseResult:
             "move_uci": self.move_uci,
             "san": self.san,
             "comment": self.comment,
+            "chat": self.chat,
             "error": self.error,
             "error_kind": self.error_kind,
             "extracted_via": self.extracted_via,
             "extra_keys": list(self.extra_keys),
             "suspicious_keys": list(self.suspicious_keys),
         }
+
+
+def clean_chat(text: Any, max_words: int = MAX_CHAT_WORDS) -> str:
+    """Sanitize an optional table-talk message and enforce the word limit."""
+    if not isinstance(text, str):
+        return ""
+    s = "".join(ch if (ch.isprintable() or ch in "\n\t") else " " for ch in text)
+    s = re.sub(r"\s+", " ", s).strip()
+    s = s.strip("\"'`").strip()
+    if not s:
+        return ""
+    words = s.split(" ")
+    if len(words) > max_words:
+        s = " ".join(words[:max_words])
+    if len(s) > 120:
+        s = s[:119].rstrip() + "…"
+    return s
 
 
 def clean_comment(text: Any) -> str:
@@ -181,6 +207,7 @@ def parse_model_move(text: Any, board: chess.Board) -> ParseResult:
     candidate: str | None = None
     source: str | None = None
     comment = ""
+    chat = ""
     extra_keys: list[str] = []
     suspicious: list[str] = []
 
@@ -218,6 +245,10 @@ def parse_model_move(text: Any, board: chess.Board) -> ParseResult:
             if isinstance(chosen_dict.get(ck), str):
                 comment = clean_comment(chosen_dict[ck])
                 break
+        for ck in CHAT_KEYS:
+            if isinstance(chosen_dict.get(ck), str):
+                chat = clean_chat(chosen_dict[ck])
+                break
         if candidate is None:
             return ParseResult(
                 False,
@@ -241,6 +272,11 @@ def parse_model_move(text: Any, board: chess.Board) -> ParseResult:
                 source = "fenced_json"
                 if not comment and isinstance(obj.get("comment"), str):
                     comment = clean_comment(obj["comment"])
+                if not chat:
+                    for ck in CHAT_KEYS:
+                        if isinstance(obj.get(ck), str):
+                            chat = clean_chat(obj[ck])
+                            break
                 extra_keys = [str(k) for k in obj.keys() if k not in ALLOWED_JSON_KEYS]
                 suspicious = [str(k) for k in obj.keys() if str(k).lower() in SUSPICIOUS_KEYS]
                 break
@@ -297,6 +333,7 @@ def parse_model_move(text: Any, board: chess.Board) -> ParseResult:
         move_uci=move.uci(),
         san=board.san(move),
         comment=comment,
+        chat=chat,
         extracted_via=source,
         extra_keys=extra_keys,
         suspicious_keys=suspicious,

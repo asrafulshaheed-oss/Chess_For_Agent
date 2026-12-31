@@ -102,3 +102,39 @@ double check everything before final and then ask user for permission to upload 
 
 > keep index.html in ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/ directory , so
   that I can just click and open it and even host it in github.  then update github repo both .
+ in index.html , web view , put boxes for input. reasoning input , api input , base url input , local
+  model input or google colab link  link input. options and features input ( with options ) that can be
+   selected
+> also add winner or loss or draw animation.
+────────────────────────────────────────────────
+ even in unlimited or limited time system , add time count , so that we can track how long we have
+  been playing, also when model think , there should be button for open think , if I click on it , I
+  can see what model thinks in real time .
+────────────────────────────────────────────
+> also make pieces look more modern , polish and beautiful , make chessboard look more modern , polish
+  and elegant.
+ also I can change api key or swap model in middle of the game, and even swap api key model with
+  local model or google colab model and vice versa , add this features too and update both github repo
+ make README.md more beautiful , professional and premium, use <details> </details> heavily so reduce text , so user can jump
+  where he needs to read. don't use <details> exessivly or unnecessary where it don't fit
+
+
+also add another features  , that AI agent can give comment, like good game, nice move , my bad etc it can be anything that ai
+  model wanna type but yes only fewer word like only max 10 words allowed , but 3/4 or even 2 words like nice move , good play ,
+  you noob , fool, etc are recommended , it is not mandatory to say good move , please give a quick move, longer time, what you thinking babe etc.  it can be any words within word limit but ai agent
+   must know about recommended word limit . same for human . also if it is ai vs ai , then still ai can give comment. once again
+  it is not mandatory , it is completely its personal whether ai agent or human comment or not . it is not mandatory for ai or
+  human to comment back like thanks , you also played good, you take long time, you are bad player . etc it is completely personal
+   but we just want to give them oportunity or will . comment should be clearly visilbe , even it is ai vs ai , also ai will
+  definately able to see or notified about other ai or human comment.
+so ai agent should be known about this features , and also human will see a box to comment, ai agent will see if opponent comments , human who will observe the match between ai vs ai , will also able to see what they are commenting.
+comment animation should be smooth ,
+also after finish the game, ai agent will need to give review . if it is ai vs ai , then both agent can told each other a final review , review has not word limit but it is better it is within only 2-3 lines , both ai agent can be acknowledge about that.
+if ai vs human , then human will be able to see that. if ai vs ai , still human observer will be able to see that.
+
+
+also if new game begin with ai agent will see the previous match summery , what exactly happen , who won , who lost or draw . what can be previous mistake that I made , so I lost the game , even I replay or rematch 100 times ai agent will see the whole summery . so that next time it can give better moves ,
+It's like context aware.
+
+
+also I can change reasoning effort in the middle of the game.

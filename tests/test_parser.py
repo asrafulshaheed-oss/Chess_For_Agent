@@ -143,6 +143,22 @@ def test_json_array_containing_object():
     assert r.ok and r.move_uci == "e2e4"
 
 
+def test_chat_field_optional_and_word_limit():
+    r = parse_model_move('{"move":"e2e4","comment":"centre","chat":"nice move"}', board())
+    assert r.ok and r.chat == "nice move" and r.comment == "centre"
+    assert "chat" not in r.extra_keys
+    long_chat = "one two three four five six seven eight nine ten eleven twelve"
+    r2 = parse_model_move('{"move":"e2e4","chat":"' + long_chat + '"}', board())
+    assert r2.ok and len(r2.chat.split()) == 10
+    assert r2.chat == "one two three four five six seven eight nine ten"
+    r3 = parse_model_move('{"move":"e2e4"}', board())
+    assert r3.ok and r3.chat == ""
+    r4 = parse_model_move('{"move":"e2e4","say":"good game"}', board())
+    assert r4.chat == "good game"
+    r5 = parse_model_move('```json\n{"move":"e2e4","chat":"my bad"}\n```', board())
+    assert r5.ok and r5.chat == "my bad"
+
+
 def test_validate_human_move():
     b = board()
     move, err = validate_human_move(b, "e2e4")

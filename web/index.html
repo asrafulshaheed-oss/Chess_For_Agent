@@ -252,6 +252,7 @@
               <button id="btn-pause" class="btn btn-ghost" type="button">Pause</button>
               <button id="btn-resign" class="btn btn-danger-ghost" type="button" hidden>Resign</button>
               <button id="btn-retry" class="btn btn-primary" type="button" hidden>Retry AI Move</button>
+              <button id="btn-swap" class="btn btn-ghost" type="button" hidden>⇄ Swap Model</button>
               <button id="btn-flip" class="btn btn-ghost" type="button">Flip Board</button>
               <button id="btn-pgn" class="btn btn-ghost" type="button">Export PGN</button>
             </div>
@@ -286,12 +287,34 @@
                 <span id="thinking-elapsed" class="mono"></span>
               </div>
 
+              <div class="effort-live-row" id="effort-live-row" hidden>
+                <span class="effort-live-label">Reasoning effort</span>
+                <select id="effort-live-side" aria-label="Which player's reasoning effort"><option value="white">White</option><option value="black">Black</option></select>
+                <select id="effort-live-select" aria-label="Reasoning effort level"></select>
+                <button class="btn btn-primary btn-sm" id="effort-live-apply" type="button">Apply</button>
+              </div>
+
               <div id="warning-list" class="warning-list"></div>
               <div id="error-banner" class="error-banner" hidden>
                 <div id="error-text"></div>
                 <button id="btn-error-retry" class="btn btn-primary btn-sm" type="button">Retry AI Move</button>
               </div>
               <div id="result-banner" class="result-banner" hidden></div>
+            </div>
+
+            <div class="panel review-panel" id="review-panel" hidden>
+              <div class="panel-title chat-title">Final Reviews <span class="chat-limit">after the game · AI reflections</span></div>
+              <div class="review-messages" id="review-messages" aria-live="polite"></div>
+            </div>
+
+            <div class="panel chat-panel" id="chat-panel">
+              <div class="panel-title chat-title">Table Talk <span class="chat-limit">optional · max 10 words</span></div>
+              <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
+              <div class="chat-input-row">
+                <input id="chat-input" type="text" maxlength="80" placeholder="Say something… (optional, max 10 words)" autocomplete="off" aria-label="Table talk message">
+                <button id="chat-send" class="btn btn-primary btn-sm" type="button">Send</button>
+              </div>
+              <div class="chat-error" id="chat-error"></div>
             </div>
 
             <div class="panel tabs-panel">
@@ -315,6 +338,45 @@
         </div>
       </section>
     </main>
+
+    <!-- =========================== SWAP MODEL MODAL ========================= -->
+    <div id="swap-modal" class="modal-backdrop" hidden>
+      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="swap-title">
+        <div class="modal-head">
+          <h3 id="swap-title">⇄ Swap Model / Provider</h3>
+          <button class="modal-close" type="button" data-close="swap-modal" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="hint">Change a player's API key, model or provider mid-match — API (Token Harbor / OpenRouter) ↔ local (Ollama / LM Studio) ↔ Google Colab tunnel. The new connection is validated before applying; the board, clocks and history stay unchanged, and an in-flight request for that player is cancelled and resubmitted with the new model.</p>
+          <label class="field"><span>Player to change</span>
+            <select id="swap-side"><option value="white">White player</option><option value="black">Black player</option></select>
+          </label>
+          <div id="swap-human-note" class="human-note" hidden>This player is Human — choose the AI player.</div>
+          <div id="swap-ai-fields" class="swap-fields">
+            <div class="field-row">
+              <label class="field grow"><span>Provider</span><select id="swap-provider"></select></label>
+              <label class="field grow"><span id="swap-url-label">Base URL</span><input id="swap-base" type="text" spellcheck="false" autocomplete="off"></label>
+            </div>
+            <label class="field"><span>API Key <em id="swap-key-hint" class="hint"></em></span><input id="swap-key" type="password" autocomplete="off" placeholder="Leave blank to keep the current key, or paste a new key"></label>
+            <div class="field-row">
+              <label class="field grow"><span>Model</span><input id="swap-model" list="swap-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id"></label>
+              <datalist id="swap-model-list"></datalist>
+              <button class="btn btn-ghost btn-sm" id="swap-refresh" type="button">Refresh models</button>
+            </div>
+            <div class="field-row">
+              <label class="field grow"><span>Reasoning effort</span><select id="swap-effort"></select></label>
+              <button class="btn btn-ghost btn-sm" id="swap-test" type="button">Test connection</button>
+            </div>
+            <div id="swap-result" class="test-result" hidden></div>
+          </div>
+          <div id="swap-error" class="form-error" role="alert"></div>
+          <div class="modal-actions">
+            <button class="btn btn-ghost" type="button" data-close="swap-modal">Cancel</button>
+            <button id="swap-apply" class="btn btn-primary" type="button">Test &amp; Apply Swap</button>
+          </div>
+        </div>
+      </div>
+    </div>
 
     <!-- ============================ SETTINGS MODAL ========================== -->
     <div id="settings-modal" class="modal-backdrop" hidden>

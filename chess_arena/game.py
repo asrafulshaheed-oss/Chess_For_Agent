@@ -23,8 +23,16 @@ from .config import (
 )
 from .engine import ChessEngine, MoveRecord, other_color
 from .evaluation import MatchStats, PlayerStats
-from .move_parser import parse_model_move, validate_human_move
-from .prompts import build_system_prompt, build_turn_prompt, describe_rule_change
+from .move_parser import MAX_CHAT_WORDS, clean_chat, parse_model_move, validate_human_move
+from .prompts import (
+    build_review_prompt,
+    build_review_system_prompt,
+    build_system_prompt,
+    build_turn_prompt,
+    clean_review,
+    describe_rule_change,
+    format_previous_matches,
+)
 from .providers.base import (
     BaseProvider,
     GenerationRequest,
@@ -133,6 +141,14 @@ class GameController:
         self.history: list[MoveRecord] = []
         self.events: list[dict[str, Any]] = []
         self.event_seq = 0
+        self.chat: list[dict[str, Any]] = []
+        self.chat_seq = 0
+        self.reviews: list[dict[str, Any]] = []
+        self.review_seq = 0
+        self.review_token = 0
+        self.review_task: asyncio.Task | None = None
+        self._current_summary_id: str | None = None
+        self.match_history: list[dict[str, Any]] = self.storage.load_match_history()
 
         self.turn_counter = 0
         self.turn_id = "t0"
@@ -294,6 +310,9 @@ class GameController:
             "clock": self.clocks.snapshot(now),
             "history": [rec.to_dict() for rec in self.history],
             "captured": self.engine.capture_ledger(self.history),
+            "chat": [dict(m) for m in self.chat[-50:]],
+            "reviews": [dict(r) for r in self.reviews],
+            "history_count": len(self.match_history),
             "warnings": list(self.last_warnings),
             "rule_changes": list(self.rule_changes[-10:]),
             "thinking": active is not None and self.state == "running",
@@ -443,6 +462,12 @@ class GameController:
             self.history = []
             self.events = []
             self.event_seq = 0
+            self.chat = []
+            self.chat_seq = 0
+            self._cancel_review_task_locked()
+            self.reviews = []
+            self.review_seq = 0
+            self._current_summary_id = None
             self.turn_counter = 0
             self.turn_id = "t0"
             self.request_counter = 0
@@ -632,7 +657,14 @@ class GameController:
             self.stats.black.captures = ledger["black_count"]
 
             if was_finished:
-                # Reopen the game: do not charge the paused post-game interval.
+                # Reopen the game: cancel post-game reviews, drop the premature summary and do not charge paused time.
+                self._cancel_review_task_locked()
+                self.reviews = []
+                self.review_seq = 0
+                if self._current_summary_id:
+                    self.match_history = [m for m in self.match_history if m.get("id") != self._current_summary_id]
+                    self.storage.save_match_history(self.match_history)
+                    self._current_summary_id = None
                 if self.clocks.paused:
                     self.clocks.resume(self._clock_fn())
                 self.state = "running"
@@ -826,6 +858,417 @@ class GameController:
                         if self.error_state is None:
                             self._schedule_ai_turn()
             return self.get_state()
+
+    # ============================================================ mid-game swap
+    async def swap_player(self, side: str, config: dict[str, Any]) -> dict[str, Any]:
+        """Hot-swap an AI player's provider / API key / model mid-match.
+
+        The replacement connection is validated (model discovery, reasoning
+        capability check) before anything changes; on failure the old player
+        stays active.  Board, clocks and history are untouched.  If it is that
+        player's turn and a request is in flight, the request is cancelled and
+        resubmitted with the new model.
+        """
+        async with self._lock:
+            try:
+                authorize_control("swap_player", "human", human_side=self.human_side, human_vs_ai=self.mode == "human_vs_ai")
+            except SecurityError as exc:
+                raise GameError(str(exc), code=exc.code, status=403)
+            if self.state not in ("running", "paused", "ready"):
+                raise GameError("Players can only be swapped during an active match.", code="invalid_state", status=409)
+            side = (side or "").strip().lower()
+            if side not in ("white", "black"):
+                raise GameError("side must be 'white' or 'black'", code="invalid_config", status=422)
+            cfg = self.configs.get(side)
+            if cfg is None:
+                raise GameError("No game is configured.", code="invalid_state", status=409)
+            if cfg.kind != "ai":
+                raise GameError(f"{self._side_title(side)} is Human — there is no model to swap.", code="invalid_config", status=409)
+            if not isinstance(config, dict):
+                raise GameError("swap configuration must be an object", code="invalid_config", status=422)
+
+            # Merge over the current config so partial updates (e.g. only api_key or only model) work.
+            provider_changed = bool(config.get("provider")) and config.get("provider") != cfg.provider
+            merged = {
+                "provider": config.get("provider", cfg.provider),
+                "base_url": config.get("base_url", cfg.base_url),
+                # Never leak the old provider's API key to a different provider.
+                "api_key": config.get("api_key", "" if provider_changed else cfg.api_key),
+                "model": config.get("model", cfg.model),
+                "reasoning_effort": config.get("reasoning_effort", cfg.reasoning_effort),
+                "temperature": config.get("temperature", cfg.temperature),
+                "max_tokens": config.get("max_tokens", cfg.max_tokens),
+                "manual_reasoning_levels": config.get("manual_reasoning_levels", cfg.manual_reasoning_levels),
+                "manual_reasoning_parameter": config.get("manual_reasoning_parameter", cfg.manual_reasoning_parameter),
+            }
+            # If provider changed and no explicit base_url was given, use the new provider's default.
+            if "base_url" not in config and provider_changed:
+                merged["base_url"] = None
+            try:
+                pconf = resolve_provider_config(merged)
+            except ConfigError as exc:
+                raise GameError(str(exc), code="invalid_config", status=422)
+            try:
+                new_provider = self.provider_factory(pconf)
+            except Exception as exc:  # noqa: BLE001
+                raise GameError(f"Could not create provider: {exc}", code="invalid_config", status=422)
+            try:
+                if not pconf.model:
+                    try:
+                        models = await new_provider.list_models()
+                    except ProviderError as exc:
+                        raise GameError(
+                            f"{self._side_title(side)} provider error: {exc.message}",
+                            code="invalid_config",
+                            status=422,
+                        )
+                    if not models:
+                        raise GameError(
+                            f"{self._side_title(side)} provider reported no available models.",
+                            code="invalid_config",
+                            status=422,
+                        )
+                    pconf.model = models[0].id
+                caps = await new_provider.detect_capabilities(pconf.model)
+                try:
+                    choice = validate_effort_choice(pconf.reasoning_effort, caps)
+                except ValueError as exc:
+                    raise GameError(f"{self._side_title(side)}: {exc}", code="invalid_config", status=422)
+            except Exception:
+                await new_provider.close()
+                raise
+
+            # ---- commit the swap atomically ----
+            old_cfg = cfg
+            old_desc = (
+                f"{PROVIDER_LABELS.get(old_cfg.provider, old_cfg.provider)} · {old_cfg.model or '?'} "
+                f"· reasoning: {old_cfg.reasoning_effort}"
+            )
+            new_cfg = PlayerConfig(
+                side=side,
+                kind="ai",
+                provider=pconf.provider,
+                base_url=pconf.base_url,
+                api_key=pconf.api_key,
+                model=pconf.model,
+                reasoning_effort=choice,
+                temperature=pconf.temperature,
+                max_tokens=pconf.max_tokens,
+                manual_reasoning_levels=pconf.manual_reasoning_levels,
+                manual_reasoning_parameter=pconf.manual_reasoning_parameter,
+                display_name=pconf.model,
+            )
+            old_provider = self.providers.get(side)
+            self.configs[side] = new_cfg
+            self.providers[side] = new_provider
+            self.capabilities[side] = caps
+            ps = self.stats.for_side(side)
+            ps.model = new_cfg.model
+            ps.provider = new_cfg.provider
+            ps.reasoning_effort = new_cfg.reasoning_effort
+            if old_provider is not None and old_provider is not new_provider:
+                try:
+                    await old_provider.close()
+                except Exception:  # noqa: BLE001
+                    pass
+            new_desc = (
+                f"{PROVIDER_LABELS.get(new_cfg.provider, new_cfg.provider)} · {new_cfg.model} "
+                f"· reasoning: {new_cfg.reasoning_effort}"
+            )
+            desc = (
+                f"Player config change: {self._side_title(side)} switched from [{old_desc}] to [{new_desc}] "
+                "mid-match. Board, clocks and history are unchanged."
+            )
+            self.rule_changes.append(desc)
+            if len(self.rule_changes) > 30:
+                self.rule_changes = self.rule_changes[-30:]
+            self._emit(
+                "player_changed",
+                {
+                    "side": side,
+                    "old": old_desc,
+                    "new": new_desc,
+                    "message": desc,
+                    "config": new_cfg.public_dict(),
+                    "capabilities": caps.to_dict(),
+                },
+                persist=True,
+            )
+            self._persist_session_locked()
+            side_char = "white" if side == "white" else "black"
+            if self.state == "running" and self.active_side == side_char:
+                self.error_state = None
+                if self.active_request is not None and self.active_request.task is not None and not self.active_request.task.done():
+                    self._cancel_reason = "swap"
+                    self._resubmit_notice = (
+                        f"player configuration changed mid-match: {self._side_title(side)} now uses "
+                        f"{new_cfg.model} via {PROVIDER_LABELS.get(new_cfg.provider, new_cfg.provider)}"
+                    )
+                    self.active_request.task.cancel()
+                elif self.ai_task is None or self.ai_task.done():
+                    self._schedule_ai_turn()
+            self.status_text = (
+                f"{self._side_title(side)} swapped to {new_cfg.model} "
+                f"({PROVIDER_LABELS.get(new_cfg.provider, new_cfg.provider)})."
+            )
+            return self.get_state()
+
+    # ============================================================ reasoning effort change
+    async def update_reasoning(self, side: str, effort: Any) -> dict[str, Any]:
+        """Change one AI player's reasoning effort mid-match (no model/provider change)."""
+        async with self._lock:
+            try:
+                authorize_control("change_reasoning", "human", human_side=self.human_side, human_vs_ai=self.mode == "human_vs_ai")
+            except SecurityError as exc:
+                raise GameError(str(exc), code=exc.code, status=403)
+            if self.state not in ("running", "paused", "ready"):
+                raise GameError("Reasoning effort can only be changed during an active match.", code="invalid_state", status=409)
+            side = (side or "").strip().lower()
+            if side not in ("white", "black"):
+                raise GameError("side must be 'white' or 'black'", code="invalid_config", status=422)
+            cfg = self.configs.get(side)
+            if cfg is None:
+                raise GameError("No game is configured.", code="invalid_state", status=409)
+            if cfg.kind != "ai":
+                raise GameError(f"{self._side_title(side)} is Human — no reasoning effort to change.", code="invalid_config", status=409)
+            caps = self.capabilities.get(side) or ReasoningCapabilities()
+            try:
+                choice = validate_effort_choice(effort if effort is not None else "auto", caps)
+            except ValueError as exc:
+                raise GameError(f"{self._side_title(side)}: {exc}", code="invalid_config", status=422)
+            old = cfg.reasoning_effort
+            if choice == old:
+                return self.get_state()
+            cfg.reasoning_effort = choice
+            self.stats.for_side(side).reasoning_effort = choice
+            desc = (
+                f"Reasoning effort change: {self._side_title(side)} switched from {old} to {choice} mid-match. "
+                "Board, clocks and history are unchanged."
+            )
+            self.rule_changes.append(desc)
+            if len(self.rule_changes) > 30:
+                self.rule_changes = self.rule_changes[-30:]
+            self._emit("reasoning_changed", {"side": side, "old": old, "new": choice, "message": desc}, persist=True)
+            self._persist_session_locked()
+            side_char = "white" if side == "white" else "black"
+            if self.state == "running" and self.active_side == side_char:
+                if self.active_request is not None and self.active_request.task is not None and not self.active_request.task.done():
+                    self._cancel_reason = "rule_change"
+                    self._resubmit_notice = desc
+                    self.active_request.task.cancel()
+                elif (self.ai_task is None or self.ai_task.done()) and self.error_state is None:
+                    self._schedule_ai_turn()
+            self.status_text = f"{self._side_title(side)} reasoning effort changed to {choice}."
+            return self.get_state()
+
+    # ============================================================ table talk
+    def _record_chat_locked(self, side: str, text: str, *, actor: str = "ai") -> dict[str, Any] | None:
+        clean = clean_chat(text)
+        if not clean:
+            return None
+        self.chat_seq += 1
+        author = self._side_title(side) if side in ("white", "black") else "Human"
+        msg = {"seq": self.chat_seq, "side": side, "author": author, "text": clean, "ts": time.time(), "actor": actor}
+        self.chat.append(msg)
+        if len(self.chat) > 200:
+            self.chat = self.chat[-200:]
+        self._emit("chat", {"side": side, "author": author, "text": clean}, broadcast=True)
+        return msg
+
+    async def add_human_chat(self, text: str) -> dict[str, Any]:
+        """Record an optional human table-talk message (max 10 words)."""
+        async with self._lock:
+            try:
+                authorize_control("chat", "human", human_side=self.human_side, human_vs_ai=self.mode == "human_vs_ai")
+            except SecurityError as exc:
+                raise GameError(str(exc), code=exc.code, status=403)
+            if self.state not in ("running", "paused"):
+                raise GameError("Chat is only available during an active match.", code="invalid_state", status=409)
+            if not isinstance(text, str):
+                raise GameError("message must be a string", code="invalid_config", status=422)
+            raw = " ".join(text.split()).strip()
+            if not raw:
+                raise GameError("Message is empty.", code="invalid_config", status=422)
+            words = raw.split(" ")
+            if len(words) > MAX_CHAT_WORDS:
+                raise GameError(
+                    f"Comment must be {MAX_CHAT_WORDS} words or fewer (you used {len(words)}).",
+                    code="invalid_config",
+                    status=422,
+                )
+            msg = self._record_chat_locked("human", raw, actor="human")
+            if msg is None:
+                raise GameError("Message is empty.", code="invalid_config", status=422)
+            self._persist_state_locked()
+            if self.state == "running" and self._is_ai(self.active_side):
+                if self.active_request is not None and self.active_request.task is not None and not self.active_request.task.done():
+                    self._cancel_reason = "chat"
+                    self._resubmit_notice = f'new message from Human: "{msg["text"]}"'
+                    self.active_request.task.cancel()
+            return self.get_state()
+
+    # ============================================================ reviews & match memory
+    def _cancel_review_task_locked(self) -> None:
+        self.review_token += 1
+        task = self.review_task
+        self.review_task = None
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+
+    def _record_match_summary_locked(self) -> None:
+        if self.result is None:
+            return
+        cap = self.engine.capture_ledger(self.history)
+
+        def side_info(side: str) -> dict[str, Any]:
+            cfg = self.configs.get(side)
+            return {
+                "kind": cfg.kind if cfg else "unknown",
+                "name": self._player_name(side),
+                "provider": cfg.provider if cfg and cfg.kind == "ai" else "",
+                "reasoning_effort": cfg.reasoning_effort if cfg and cfg.kind == "ai" else "",
+            }
+
+        summary = {
+            "id": f"{self.match_id}-{int(time.time() * 1000)}",
+            "finished_at": time.time(),
+            "finished_at_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+            "mode": self.mode,
+            "white": side_info("white"),
+            "black": side_info("black"),
+            "result": {
+                "winner": self.result.get("winner"),
+                "reason": self.result.get("reason"),
+                "text": self.result.get("result_text", ""),
+            },
+            "captured": {"white": cap["white_count"], "black": cap["black_count"]},
+            "moves": [rec.san for rec in self.history],
+            "duration_s": self.result.get("duration_s"),
+            "stats": {"white": self.stats.white.to_dict(), "black": self.stats.black.to_dict()},
+            "reviews": [],
+        }
+        self._current_summary_id = summary["id"]
+        self.match_history.append(summary)
+        if len(self.match_history) > 200:
+            self.match_history = self.match_history[-200:]
+        self.storage.save_match_history(self.match_history)
+
+    def _schedule_reviews_locked(self) -> None:
+        if self.state != "finished" or self.result is None:
+            return
+        ai_sides = [s for s in ("white", "black") if s in self.configs and self.configs[s].kind == "ai"]
+        if not ai_sides:
+            return
+        self._cancel_review_task_locked()
+        token = self.review_token
+        match_id = self.match_id
+        try:
+            loop = asyncio.get_running_loop()
+            self.review_task = loop.create_task(self._run_reviews(token, match_id, ai_sides))
+        except RuntimeError:
+            self.review_task = None
+
+    async def _run_reviews(self, token: int, match_id: str, ai_sides: list[str]) -> None:
+        try:
+            for side in ai_sides:
+                if token != self.review_token or match_id != self.match_id:
+                    return
+                async with self._lock:
+                    if self.state != "finished" or self.match_id != match_id or token != self.review_token:
+                        return
+                    cfg = self.configs.get(side)
+                    provider = self.providers.get(side)
+                    if cfg is None or provider is None or cfg.kind != "ai":
+                        return
+                    other = "black" if side == "white" else "white"
+                    opponent_cfg = self.configs.get(other)
+                    opponent_review = None
+                    for r in self.reviews:
+                        if r.get("side") != side and r.get("text"):
+                            opponent_review = r["text"]
+                            break
+                    cap = self.engine.capture_ledger(self.history)
+                    ps = self.stats.for_side(side)
+                    opp_name = "Opponent"
+                    if opponent_cfg is not None:
+                        if opponent_cfg.kind == "human":
+                            opp_name = "Human"
+                        else:
+                            opp_name = f"{opponent_cfg.model} ({PROVIDER_LABELS.get(opponent_cfg.provider, opponent_cfg.provider)})"
+                    avg = f"{round(ps.avg_response_ms, 1)} ms" if ps.avg_response_ms is not None else "n/a"
+                    context = {
+                        "result_text": self.result.get("result_text", "") if self.result else "",
+                        "side_name": side,
+                        "model": cfg.model,
+                        "opponent_name": opp_name,
+                        "fen": self.engine.fen(),
+                        "move_history": [rec.san for rec in self.history],
+                        "captured": cap,
+                        "stats_text": f"accepted moves: {ps.accepted_moves}, illegal attempts: {ps.illegal_attempts}, avg response: {avg}",
+                        "chat": [{"side": m["side"], "text": m["text"]} for m in self.chat[-8:]],
+                        "opponent_review": opponent_review,
+                    }
+                    req = GenerationRequest(
+                        request_id=f"review-{side}-{self.review_seq + 1}",
+                        model=cfg.model,
+                        system_prompt=build_review_system_prompt(side),
+                        user_prompt=build_review_prompt(context),
+                        reasoning_effort=cfg.reasoning_effort,
+                        temperature=cfg.temperature,
+                        max_tokens=cfg.max_tokens,
+                        timeout=120.0,
+                    )
+                text = ""
+                error: str | None = None
+                try:
+                    result = await provider.generate(req)
+                    text = clean_review(result.text)
+                    if not text:
+                        error = "Model returned an empty review."
+                except asyncio.CancelledError:
+                    raise
+                except ProviderError as exc:
+                    error = exc.message
+                except Exception as exc:  # noqa: BLE001
+                    error = str(exc)
+                async with self._lock:
+                    if token != self.review_token or match_id != self.match_id or self.state != "finished":
+                        return
+                    self.review_seq += 1
+                    rec = {
+                        "seq": self.review_seq,
+                        "side": side,
+                        "model": cfg.model,
+                        "text": text,
+                        "error": error,
+                        "ts": time.time(),
+                    }
+                    self.reviews.append(rec)
+                    self._emit(
+                        "review",
+                        {
+                            "side": side,
+                            "author": self._side_title(side),
+                            "model": cfg.model,
+                            "text": text,
+                            "error": error,
+                        },
+                        persist=True,
+                    )
+                    if self._current_summary_id:
+                        for item in reversed(self.match_history):
+                            if item.get("id") == self._current_summary_id:
+                                item.setdefault("reviews", []).append(
+                                    {
+                                        "side": side,
+                                        "model": cfg.model,
+                                        "text": text or (f"Review unavailable: {error}" if error else ""),
+                                    }
+                                )
+                                break
+                        self.storage.save_match_history(self.match_history)
+        except asyncio.CancelledError:
+            return
 
     # ============================================================ AI turn flow
     def _ensure_ticker_locked(self) -> None:
@@ -1036,6 +1479,8 @@ class GameController:
         self.last_warnings = []
         self._cancel_ai_task_locked("finish")
         self._emit("game_over", {"result": result}, persist=True)
+        self._record_match_summary_locked()
+        self._schedule_reviews_locked()
 
     # ------------------------------------------------------------- move commit
     def _commit_move_locked(
@@ -1179,6 +1624,8 @@ class GameController:
             "legal_moves": self.engine.legal_moves_uci(),
             "move_history": [rec.san for rec in self.history],
             "captured": self.engine.capture_ledger(self.history),
+            "chat": [{"side": m["side"], "text": m["text"]} for m in self.chat[-8:]],
+            "previous_matches": format_previous_matches(self.match_history, side),
             "status_text": self.status_text,
             "fullmove_number": self.engine.fullmove_number(),
             "in_check": self.engine.in_check(),
@@ -1276,14 +1723,20 @@ class GameController:
                         self.active_request = None
                     reason = self._cancel_reason
                     if (
-                        reason in ("warning", "rule_change")
+                        reason in ("warning", "rule_change", "swap", "chat")
                         and self.state == "running"
                         and self.turn_id == turn_id
                         and self.active_side == side
                     ):
                         resubmit = True
                         resubmit_notice = self._resubmit_notice or (
-                            "time warning" if reason == "warning" else "clock/rule change"
+                            "time warning"
+                            if reason == "warning"
+                            else "player configuration changed mid-match"
+                            if reason == "swap"
+                            else "new table talk message"
+                            if reason == "chat"
+                            else "clock/rule change"
                         )
                         self.stats.for_side(side).record_retry()
                         self._cancel_reason = None
@@ -1443,6 +1896,8 @@ class GameController:
                     stats.record_retry()
                     delay = 0.0
                 else:
+                    if parsed.chat:
+                        self._record_chat_locked(side, parsed.chat, actor="ai")
                     move = chess.Move.from_uci(parsed.move_uci or "")
                     effective_effort = cfg.reasoning_effort
                     if effective_effort == "auto" and caps is not None and caps.supported:
@@ -1510,6 +1965,7 @@ class GameController:
     # ============================================================== teardown
     async def _teardown_locked(self) -> None:
         self._cancel_ai_task_locked("restart")
+        self._cancel_review_task_locked()
         ticker = self.ticker_task
         self.ticker_task = None
         if ticker is not None and not ticker.done() and ticker is not asyncio.current_task():

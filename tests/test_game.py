@@ -537,6 +537,258 @@ async def test_invalid_new_game_config_keeps_existing_match_intact(tmp_path, fak
         await ctrl.shutdown()
 
 
+# ------------------------------------------------- reasoning effort mid-game
+async def test_change_reasoning_effort_mid_game_resubmits_in_flight(tmp_path, fake_clock):
+    white = HangingFirstProvider(
+        ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"),
+        ['{"move":"e2e4"}'],
+    )
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(
+            ai_config("white-model", reasoning_effort="low"),
+            ai_config("black-model"),
+            {"total_limit": None, "move_limit": None},
+        )
+        await ctrl.start()
+        await asyncio.wait_for(white.first_started.wait(), timeout=1)
+        state = await ctrl.update_reasoning("white", "high")
+        assert state["players"]["white"]["reasoning_effort"] == "high"
+        assert state["stats"]["white"]["reasoning_effort"] == "high"
+        await wait_until(lambda: len(ctrl.history) >= 1)
+        assert len(white.requests) >= 2
+        assert white.requests[1].reasoning_effort == "high"
+        assert "Reasoning effort change: White switched from low to high" in white.requests[1].user_prompt
+        assert any(e["type"] == "reasoning_changed" for e in ctrl.events)
+        with pytest.raises(GameError) as exc:
+            await ctrl.update_reasoning("white", "max")  # caps only allow low/medium/high
+        assert exc.value.code == "invalid_config" and exc.value.status == 422
+        assert ctrl.configs["white"].reasoning_effort == "high"
+    finally:
+        await ctrl.shutdown()
+
+
+# ------------------------------------------------------- reviews & match memory
+async def test_reviews_after_game_and_previous_match_memory(tmp_path, fake_clock):
+    white = provider_for(
+        "white-model",
+        [
+            '{"move":"f2f3","chat":"good luck"}',
+            '{"move":"g2g4"}',
+            "White final review: I blundered on move 2. Good game.",
+            '{"move":"e2e4"}',
+        ],
+    )
+    black = provider_for(
+        "black-model",
+        [
+            '{"move":"e7e5"}',
+            '{"move":"d8h4"}',
+            "Black final review: Thanks for the game, you played well.",
+            '{"move":"e7e5"}',
+        ],
+    )
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await wait_until(lambda: ctrl.state == "finished")
+        await wait_until(lambda: len(ctrl.reviews) == 2)
+        assert ctrl.reviews[0]["side"] == "white" and "blundered" in ctrl.reviews[0]["text"]
+        assert ctrl.reviews[1]["side"] == "black" and "Thanks" in ctrl.reviews[1]["text"]
+        assert len(white.requests) == 3 and len(black.requests) == 3
+        review_prompt_black = black.requests[2].user_prompt
+        assert "FINAL REVIEW REQUEST" in review_prompt_black
+        assert "Your opponent's final review" in review_prompt_black and "blundered" in review_prompt_black
+        state = ctrl.get_state()
+        assert len(state["reviews"]) == 2
+        assert state["history_count"] >= 1
+        assert any(e["type"] == "review" for e in ctrl.events)
+        saved = ctrl.storage.load_match_history()
+        last = saved[-1]
+        assert last["result"]["reason"] == "checkmate" and last["moves"] == ["f3", "e5", "g4", "Qh4#"]
+        assert len(last["reviews"]) == 2
+
+        # New game: first prompt of both AIs includes the previous match summary.
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await wait_until(lambda: len(white.requests) >= 4)
+        mem_prompt = white.requests[3].user_prompt
+        assert "PREVIOUS MATCH MEMORY" in mem_prompt
+        assert "wins by checkmate" in mem_prompt
+        assert "f3 e5 g4 Qh4#" in mem_prompt
+        assert "White final review" in mem_prompt
+        assert "Outcome for you: you LOST" in mem_prompt
+        await wait_until(lambda: len(black.requests) >= 4)
+        assert "PREVIOUS MATCH MEMORY" in black.requests[3].user_prompt
+        assert "Outcome for you: you WON" in black.requests[3].user_prompt
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_human_vs_ai_final_review_visible(tmp_path, fake_clock):
+    black = provider_for(
+        "black-model",
+        ['{"move":"e7e5"}', "Thanks for playing — you resigned too early."],
+    )
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2)
+        await ctrl.resign("white")
+        await wait_until(lambda: len(ctrl.reviews) == 1)
+        assert ctrl.reviews[0]["side"] == "black" and "resigned" in ctrl.reviews[0]["text"]
+        state = ctrl.get_state()
+        assert state["reviews"][0]["model"] == "black-model"
+        assert len(black.requests) == 2
+        assert "FINAL REVIEW REQUEST" in black.requests[1].user_prompt
+        assert any(e["type"] == "review" for e in ctrl.events)
+    finally:
+        await ctrl.shutdown()
+
+
+# ---------------------------------------------------------------- table talk
+async def test_ai_chat_recorded_visible_and_in_next_prompt(tmp_path, fake_clock):
+    white = provider_for(
+        "white-model",
+        ['{"move":"e2e4","chat":"good luck"}', '{"move":"g1f3","chat":"nice move"}'],
+    )
+    black = provider_for("black-model", ['{"move":"e7e5","chat":"you too"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
+    try:
+        await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await wait_until(lambda: len(ctrl.chat) >= 3)
+        assert [m["text"] for m in ctrl.chat] == ["good luck", "you too", "nice move"]
+        assert ctrl.chat[0]["side"] == "white" and ctrl.chat[1]["side"] == "black"
+        assert "10 words" in black.requests[0].system_prompt.lower()
+        prompt_b = black.requests[0].user_prompt
+        assert "TABLE TALK" in prompt_b and "White: good luck" in prompt_b
+        prompt_w2 = white.requests[1].user_prompt
+        assert "Black: you too" in prompt_w2
+        state = ctrl.get_state()
+        assert [m["text"] for m in state["chat"]] == ["good luck", "you too", "nice move"]
+        assert len([e for e in ctrl.events if e["type"] == "chat"]) == 3
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_human_chat_validation_and_ai_notification(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        with pytest.raises(GameError) as exc_h:
+            await ctrl.update_reasoning("white", "high")
+        assert exc_h.value.status == 409
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2 and ctrl.active_side == "white")
+        with pytest.raises(GameError) as exc:
+            await ctrl.add_human_chat("one two three four five six seven eight nine ten eleven")
+        assert exc.value.code == "invalid_config" and exc.value.status == 422
+        assert ctrl.chat == []
+        state = await ctrl.add_human_chat("nice move")
+        assert state["chat"][-1]["side"] == "human" and state["chat"][-1]["text"] == "nice move"
+        assert state["chat"][-1]["author"] == "Human"
+        await ctrl.play_human_move("g1f3")
+        await wait_until(lambda: len(black.requests) >= 2)
+        prompt = black.requests[1].user_prompt
+        assert "TABLE TALK" in prompt and "Human: nice move" in prompt
+        assert any(e["type"] == "chat" for e in ctrl.events)
+    finally:
+        await ctrl.shutdown()
+
+
+# ------------------------------------------------------- mid-game player swap
+async def test_swap_player_mid_game_cancels_inflight_and_uses_new_model(tmp_path, fake_clock):
+    black_hang = HangingProvider(ProviderConfig(provider="custom", model="black-model", base_url="http://mock.local/v1"))
+    black2 = provider_for("black2-model", ['{"move":"e7e5","comment":"Swapped in."}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black_hang, "black2-model": black2})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        await ctrl.play_human_move("e2e4")
+        await asyncio.wait_for(black_hang.started.wait(), timeout=1)
+        state = await ctrl.swap_player(
+            "black",
+            {"provider": "custom", "base_url": "http://mock.local/v1", "model": "black2-model", "reasoning_effort": "auto", "api_key": ""},
+        )
+        assert state["players"]["black"]["model"] == "black2-model"
+        assert state["players"]["black"]["provider"] == "custom"
+        await wait_until(lambda: len(ctrl.history) == 2)
+        assert [r.san for r in ctrl.history] == ["e4", "e5"]
+        assert ctrl.stats.black.model == "black2-model"
+        assert ctrl.stats.black.accepted_moves == 1
+        await wait_until(lambda: black_hang.cancelled >= 1)
+        assert len(black2.requests) == 1
+        prompt = black2.requests[0].user_prompt
+        assert "player configuration changed mid-match" in prompt
+        assert "NOTICE: Your previous in-flight response was cancelled" in prompt
+        assert any("Player config change: Black switched from" in rc for rc in ctrl.rule_changes)
+        assert any(e["type"] == "player_changed" for e in ctrl.events)
+        # Board history is untouched by the swap itself (only the new move was appended).
+        assert ctrl.history[0].san == "e4" and ctrl.history[0].actor == "human"
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_swap_player_accepts_partial_updates_and_switches_provider_type(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    black_colab = ScriptedProvider(
+        ProviderConfig(provider="colab", model="colab-model", base_url="https://tunnel.example"),
+        ['{"move":"e7e5"}'],
+        models=["colab-model"],
+    )
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black, "colab-model": black_colab})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model", api_key="sk-old-key-12345678"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        # Switch provider type: API-like custom -> colab tunnel; old API key must not leak to the new provider.
+        state = await ctrl.swap_player(
+            "black",
+            {"provider": "colab", "base_url": "https://tunnel.example", "model": "colab-model", "reasoning_effort": "auto"},
+        )
+        assert state["players"]["black"]["provider"] == "colab"
+        assert state["players"]["black"]["model"] == "colab-model"
+        assert ctrl.configs["black"].api_key == ""
+        assert ctrl.providers["black"] is black_colab
+        # Partial update: only change reasoning effort; model/base/key stay.
+        state2 = await ctrl.swap_player("black", {"reasoning_effort": "high"})
+        assert state2["players"]["black"]["reasoning_effort"] == "high"
+        assert state2["players"]["black"]["model"] == "colab-model"
+        await ctrl.play_human_move("e2e4")
+        await wait_until(lambda: len(ctrl.history) == 2)
+        assert [r.san for r in ctrl.history] == ["e4", "e5"]
+    finally:
+        await ctrl.shutdown()
+
+
+async def test_swap_player_invalid_keeps_old_provider(tmp_path, fake_clock):
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    ctrl = make_controller(tmp_path, fake_clock, {"black-model": black})
+    try:
+        await ctrl.new_game({"kind": "human"}, ai_config("black-model"), {"total_limit": None, "move_limit": None})
+        await ctrl.start()
+        with pytest.raises(GameError) as exc:
+            await ctrl.swap_player(
+                "black",
+                {"provider": "custom", "base_url": "http://mock.local/v1", "model": "missing-model", "reasoning_effort": "auto"},
+            )
+        assert exc.value.code == "invalid_config"
+        assert ctrl.configs["black"].model == "black-model"
+        assert ctrl.providers["black"] is black
+        assert ctrl.state == "running"
+        with pytest.raises(GameError) as exc2:
+            await ctrl.swap_player("white", {"provider": "custom", "base_url": "http://mock.local/v1", "model": "x"})
+        assert exc2.value.status == 409
+    finally:
+        await ctrl.shutdown()
+
+
 # ------------------------------------------------------------- pause / resume
 async def test_pause_resume_freezes_clock_and_restarts_ai(tmp_path, fake_clock):
     white = HangingFirstProvider(

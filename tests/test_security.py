@@ -28,7 +28,7 @@ def provider_for(model: str, responses=None):
 
 def test_authorize_control_matrix():
     # AI actors can never invoke any control action.
-    for action in ("move", "undo", "resign", "pause", "resume", "restart", "change_clock", "change_rule", "retry_move", "abort"):
+    for action in ("move", "undo", "resign", "pause", "resume", "restart", "change_clock", "change_rule", "swap_player", "chat", "retry_move", "abort"):
         with pytest.raises(SecurityError) as exc:
             authorize_control(action, "ai", human_side="white", human_vs_ai=True, side="white")
         assert exc.value.code == "ai_forbidden"

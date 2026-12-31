@@ -196,6 +196,62 @@ def test_human_vs_ai_full_api_flow(tmp_path):
         assert "move_rejected" in types
 
 
+def test_api_human_chat_and_limit(tmp_path):
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    client, ctrl, _ = make_client(tmp_path, {"black-model": black})
+    with client:
+        r = client.post(
+            "/api/game/new",
+            json={"white": {"kind": "human"}, "black": ai_config("black-model"), "clock": {"total_limit": None, "move_limit": None}},
+        )
+        assert r.status_code == 200
+        client.post("/api/game/start", json={})
+        r = client.post("/api/game/chat", json={"text": "hello there"})
+        assert r.status_code == 200
+        state = r.json()["state"]
+        assert state["chat"][-1]["side"] == "human" and state["chat"][-1]["text"] == "hello there"
+        r2 = client.post("/api/game/chat", json={"text": "one two three four five six seven eight nine ten eleven"})
+        assert r2.status_code == 422
+        assert r2.json()["error"]["code"] == "invalid_config"
+        events = client.get("/api/game/events").json()["events"]
+        assert any(e["type"] == "chat" and e["data"]["text"] == "hello there" for e in events)
+
+
+def test_api_swap_player_mid_game(tmp_path):
+    sentinel = "sk-SWAPSECRET1234567890"
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
+    black2 = provider_for("black2-model", ['{"move":"d7d5","comment":"new model"}'])
+    client, ctrl, _ = make_client(tmp_path, {"black-model": black, "black2-model": black2})
+    with client:
+        r = client.post(
+            "/api/game/new",
+            json={"white": {"kind": "human"}, "black": ai_config("black-model", api_key=sentinel), "clock": {"total_limit": None, "move_limit": None}},
+        )
+        assert r.status_code == 200
+        client.post("/api/game/start", json={})
+        client.post("/api/game/move", json={"move": "e2e4"})
+        wait_state(client, lambda s: len(s["history"]) == 2 and s["active_side"] == "white")
+        r = client.post(
+            "/api/game/swap_player",
+            json={"side": "black", "provider": "custom", "base_url": "http://mock.local/v1", "model": "black2-model", "reasoning_effort": "auto"},
+        )
+        assert r.status_code == 200
+        assert sentinel not in r.text
+        state = r.json()["state"]
+        assert state["players"]["black"]["model"] == "black2-model"
+        assert state["stats"]["black"]["model"] == "black2-model"
+        events = client.get("/api/game/events").json()["events"]
+        assert any(e["type"] == "player_changed" and e["data"]["side"] == "black" for e in events)
+        # Human side has no model to swap.
+        r2 = client.post("/api/game/swap_player", json={"side": "white", "provider": "custom", "base_url": "http://mock.local/v1", "model": "x"})
+        assert r2.status_code == 409
+        # Next black turn uses the new model.
+        client.post("/api/game/move", json={"move": "d2d4"})
+        state = wait_state(client, lambda s: len(s["history"]) == 4)
+        assert len(black2.requests) == 1
+        assert black.requests and len(black.requests) == 1
+
+
 def test_ai_vs_ai_api_blocks_undo_and_resign(tmp_path):
     white = provider_for("white-model", ['f2f3', 'g2g4'])
     black = provider_for("black-model", ['e7e5', 'd8h4'])

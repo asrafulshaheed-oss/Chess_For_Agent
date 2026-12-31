@@ -239,6 +239,23 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
         state = await ctrl.update_clock(payload.get("total_limit"), payload.get("move_limit"))
         return {"ok": True, "state": state}
 
+    @app.post("/api/game/swap_player")
+    async def api_game_swap_player(payload: dict[str, Any] = Body(default_factory=dict)):
+        side = str(payload.get("side") or "").strip().lower()
+        config = {k: v for k, v in payload.items() if k != "side"}
+        state = await ctrl.swap_player(side, config)
+        return {"ok": True, "state": state}
+
+    @app.post("/api/game/chat")
+    async def api_game_chat(payload: dict[str, Any] = Body(default_factory=dict)):
+        state = await ctrl.add_human_chat(payload.get("text"))
+        return {"ok": True, "state": state}
+
+    @app.post("/api/game/reasoning")
+    async def api_game_reasoning(payload: dict[str, Any] = Body(default_factory=dict)):
+        state = await ctrl.update_reasoning(payload.get("side"), payload.get("reasoning_effort"))
+        return {"ok": True, "state": state}
+
     @app.get("/api/game/state")
     async def api_game_state():
         return {"ok": True, "state": ctrl.get_state()}

@@ -615,6 +615,35 @@ select { appearance: none; background-image: linear-gradient(45deg, transparent 
 .promo-piece.side-black svg { color: #1f4638; --piece-outline: #0c231b; }
 
 .result-modal-body { display: flex; flex-direction: column; gap: 12px; }
+.swap-fields { display: flex; flex-direction: column; gap: 12px; }
+.chat-panel { overflow: hidden; display: flex; flex-direction: column; }
+.chat-title { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+.chat-limit { font-size: 0.62rem; letter-spacing: 0.03em; text-transform: none; color: var(--muted); font-weight: 600; }
+.chat-messages { padding: 10px 12px; max-height: 180px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+.chat-empty { color: var(--muted); font-size: 0.78rem; padding: 4px 2px; }
+.chat-msg { display: flex; flex-direction: column; gap: 1px; max-width: 92%; padding: 7px 10px; border-radius: 12px; font-size: 0.8rem; line-height: 1.35; }
+.chat-msg.from-white { align-self: flex-start; background: linear-gradient(145deg, #fffdf6, #f1ead8); border: 1px solid rgba(201, 168, 106, 0.4); color: var(--forest-3); }
+.chat-msg.from-black { align-self: flex-end; background: linear-gradient(145deg, #2a5945, #183a2d); border: 1px solid rgba(201, 168, 106, 0.35); color: var(--ivory); }
+.chat-msg.from-human { align-self: flex-end; background: linear-gradient(145deg, #3a6b56, #214a3a); border: 1px solid rgba(201, 168, 106, 0.4); color: var(--ivory); }
+.chat-msg .cm-author { font-size: 0.6rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; opacity: 0.72; }
+.chat-msg .cm-text { font-weight: 600; }
+.chat-input-row { display: flex; gap: 6px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--surface-2); }
+.chat-input-row input { flex: 1 1 auto; min-width: 0; padding: 8px 10px; border-radius: 9px; border: 1px solid var(--line-strong); background: #fffefb; font-size: 0.82rem; min-height: 34px; }
+.chat-error { padding: 0 12px 8px; font-size: 0.72rem; color: var(--danger); font-weight: 600; }
+.chat-error:empty { display: none; }
+.chat-msg.new { animation: chatIn 0.34s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+@keyframes chatIn { from { opacity: 0; transform: translateY(8px) scale(0.96); } to { opacity: 1; transform: none; } }
+.review-panel { overflow: hidden; display: flex; flex-direction: column; }
+.review-messages { padding: 10px 12px; display: flex; flex-direction: column; gap: 8px; max-height: 250px; overflow-y: auto; }
+.review-empty { color: var(--muted); font-size: 0.78rem; padding: 4px 2px; }
+.review-item { padding: 9px 11px; border-radius: 12px; background: linear-gradient(145deg, #fffdf6, #f3ecdc); border: 1px solid rgba(201, 168, 106, 0.45); color: var(--forest-3); font-size: 0.8rem; line-height: 1.45; animation: chatIn 0.38s cubic-bezier(0.2, 1.3, 0.4, 1) both; }
+.review-item.from-black { background: linear-gradient(145deg, #2a5945, #183a2d); color: var(--ivory); border-color: rgba(201, 168, 106, 0.35); }
+.review-item .rv-author { font-size: 0.62rem; text-transform: uppercase; letter-spacing: 0.08em; font-weight: 700; opacity: 0.72; margin-bottom: 3px; }
+.review-item .rv-text { white-space: pre-wrap; font-weight: 500; }
+.effort-live-row { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; margin-bottom: 10px; padding: 8px 10px; border-radius: 11px; background: var(--surface-2); border: 1px solid var(--line); }
+.effort-live-label { font-size: 0.64rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); font-weight: 700; margin-right: 2px; }
+.effort-live-row select { padding: 5px 24px 5px 8px; border-radius: 8px; border: 1px solid var(--line-strong); background: #fffefb; font-size: 0.78rem; font-weight: 600; min-height: 30px; }
+.effort-live-row #effort-live-select { flex: 1 1 110px; min-width: 110px; }
 /* end-of-game result animation */
 .result-emblem { font-size: 3rem; line-height: 1; text-align: center; font-family: var(--font-display); }
 .result-modal-body.win .result-emblem { color: var(--brass-strong); animation: resultCrown 1.1s ease infinite; }

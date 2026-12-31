@@ -31,6 +31,9 @@ ACTIONS = {
     "restart",
     "change_clock",
     "change_rule",
+    "change_reasoning",
+    "swap_player",
+    "chat",
     "retry_move",
     "abort",
 }

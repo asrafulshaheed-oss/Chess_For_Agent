@@ -19,6 +19,7 @@ let clockBase = null;
 let resultShownFor = null;
 let pendingPromotion = null;
 let activeTab = "history";
+let lastChatSeq = 0;
 let settingsClock = null;
 let setupClock = null;
 let localTimer = null;
@@ -548,6 +549,230 @@ async function startGame() {
   }
 }
 
+// ------------------------------------------------------------ mid-game swap
+let swapCaps = null;
+function swapProviderPayload() {
+  return {
+    provider: $("swap-provider").value,
+    base_url: $("swap-base").value.trim(),
+    api_key: $("swap-key").value.trim(),
+    model: $("swap-model").value.trim(),
+    reasoning_effort: $("swap-effort").value || "auto",
+  };
+}
+function renderSwapEffort(caps) {
+  const sel = $("swap-effort");
+  const prev = sel.value || "auto";
+  sel.innerHTML = "";
+  const opts = ["auto"].concat(caps && caps.supported ? caps.levels || [] : []);
+  for (const lv of opts) {
+    const o = document.createElement("option");
+    o.value = lv;
+    o.textContent = levelLabel(lv);
+    sel.appendChild(o);
+  }
+  sel.value = opts.includes(prev) ? prev : "auto";
+}
+function swapApplyProviderMeta() {
+  const kind = $("swap-provider").value;
+  const meta = provMeta.get(kind) || {};
+  $("swap-base").value = meta.default_base_url || "";
+  $("swap-base").placeholder = kind === "colab" ? "https://your-tunnel.trycloudflare.com" : (meta.default_base_url || "https://…");
+  $("swap-url-label").textContent = kind === "colab" ? "Google Colab tunnel URL" : "Base URL";
+  $("swap-model").value = "";
+  $("swap-model").placeholder = kind === "colab" ? "Auto-detect from tunnel (optional)" : "Select or type a model id";
+  $("swap-model-list").innerHTML = "";
+  $("swap-result").hidden = true;
+  $("swap-key").value = "";
+  $("swap-key").placeholder = kind === "colab" ? "Optional API key (if tunnel requires one)" : ((kind === "ollama" || kind === "lmstudio") ? "Optional API key" : "Leave blank to keep the current key, or paste a new key");
+  swapCaps = null;
+  renderSwapEffort(null);
+}
+function swapLoadSide(side) {
+  const player = state && state.players ? state.players[side] : null;
+  if (!player) return;
+  const isAi = player.kind === "ai";
+  $("swap-human-note").hidden = isAi;
+  $("swap-ai-fields").hidden = !isAi;
+  $("swap-error").textContent = "";
+  $("swap-result").hidden = true;
+  if (!isAi) return;
+  $("swap-provider").value = player.provider || "custom";
+  const meta = provMeta.get(player.provider) || {};
+  $("swap-base").value = player.base_url || meta.default_base_url || "";
+  $("swap-base").placeholder = player.provider === "colab" ? "https://your-tunnel.trycloudflare.com" : (meta.default_base_url || "https://…");
+  $("swap-url-label").textContent = player.provider === "colab" ? "Google Colab tunnel URL" : "Base URL";
+  $("swap-key").value = "";
+  $("swap-key").placeholder = "Leave blank to keep the current key, or paste a new key";
+  $("swap-model").value = player.model || "";
+  $("swap-model").placeholder = player.provider === "colab" ? "Auto-detect from tunnel (optional)" : "Select or type a model id";
+  $("swap-model-list").innerHTML = "";
+  swapCaps = player.capabilities || null;
+  renderSwapEffort(swapCaps);
+  $("swap-effort").value = player.reasoning_effort || "auto";
+  if (![...$("swap-effort").options].some((o) => o.value === $("swap-effort").value)) $("swap-effort").value = "auto";
+}
+function openSwapModal() {
+  if (!state) return;
+  const w = state.players && state.players.white;
+  const b = state.players && state.players.black;
+  if (!(w && w.kind === "ai") && !(b && b.kind === "ai")) {
+    toast("No AI player to swap.", "error", 4000);
+    return;
+  }
+  const defaultSide = w && w.kind === "ai" ? "white" : "black";
+  $("swap-side").value = defaultSide;
+  swapLoadSide(defaultSide);
+  openModal("swap-modal");
+}
+async function swapRefreshModels() {
+  const payload = swapProviderPayload();
+  $("swap-result").hidden = false;
+  $("swap-result").className = "test-result";
+  $("swap-result").textContent = "Loading models…";
+  try {
+    const data = await api("/api/providers/models", { method: "POST", body: payload });
+    if (!data.ok) {
+      $("swap-result").className = "test-result fail";
+      $("swap-result").textContent = "✕ " + (data.error || "Could not list models.");
+      return;
+    }
+    const models = data.models || [];
+    $("swap-model-list").innerHTML = "";
+    for (const m of models) {
+      const o = document.createElement("option");
+      o.value = m.id;
+      o.label = m.name || m.id;
+      $("swap-model-list").appendChild(o);
+    }
+    if (!$("swap-model").value && models.length && $("swap-provider").value !== "colab") $("swap-model").value = models[0].id;
+    await swapLoadCaps();
+    $("swap-result").className = "test-result ok";
+    $("swap-result").textContent = `Found ${models.length} model(s).`;
+  } catch (err) {
+    $("swap-result").className = "test-result fail";
+    $("swap-result").textContent = "✕ " + err.message;
+  }
+}
+async function swapLoadCaps() {
+  const payload = swapProviderPayload();
+  if (!payload.model && payload.provider !== "colab") { renderSwapEffort(null); return; }
+  try {
+    const data = await api("/api/providers/capabilities", { method: "POST", body: payload });
+    if (data.ok) {
+      swapCaps = data.capabilities;
+      renderSwapEffort(swapCaps);
+      if (swapCaps && swapCaps.note) $("swap-result").textContent = (($("swap-result").textContent || "") + " " + swapCaps.note).trim();
+    }
+  } catch (e) { /* ignore */ }
+}
+async function swapTest() {
+  const payload = swapProviderPayload();
+  $("swap-result").hidden = false;
+  $("swap-result").className = "test-result";
+  $("swap-result").textContent = "Testing…";
+  try {
+    const data = await api("/api/providers/test", { method: "POST", body: payload });
+    if (data.capabilities) { swapCaps = data.capabilities; renderSwapEffort(swapCaps); }
+    $("swap-result").className = "test-result " + (data.ok ? "ok" : "fail");
+    let msg = (data.ok ? "✓ " : "✕ ") + (data.message || data.error || "No response");
+    if (data.latency_ms != null) msg += ` · ${Math.round(data.latency_ms)} ms`;
+    $("swap-result").textContent = msg;
+  } catch (err) {
+    $("swap-result").className = "test-result fail";
+    $("swap-result").textContent = "✕ " + err.message;
+  }
+}
+async function applySwap() {
+  const errEl = $("swap-error");
+  errEl.textContent = "";
+  const side = $("swap-side").value;
+  const payload = swapProviderPayload();
+  payload.side = side;
+  if (!payload.api_key) delete payload.api_key;
+  const btn = $("swap-apply");
+  btn.disabled = true;
+  try {
+    const data = await api("/api/game/swap_player", { method: "POST", body: payload });
+    if (data.state) setState(data.state);
+    closeModal("swap-modal");
+    toast(`${cap(side)} swapped to ${payload.model || "new model"} — board and clocks unchanged.`, "ok");
+  } catch (err) {
+    errEl.textContent = err.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+function initSwapModal() {
+  const sel = $("swap-provider");
+  sel.innerHTML = "";
+  for (const p of providers) {
+    const o = document.createElement("option");
+    o.value = p.kind;
+    o.textContent = p.label;
+    sel.appendChild(o);
+  }
+}
+
+// ------------------------------------------------- mid-game reasoning effort
+function refreshLiveEffortControls() {
+  if (!state || !state.players) return;
+  const sideSel = $("effort-live-side");
+  const sel = $("effort-live-select");
+  const btn = $("effort-live-apply");
+  if (!sideSel || !sel || !btn) return;
+  const side = sideSel.value === "black" ? "black" : "white";
+  const player = state.players[side];
+  sel.innerHTML = "";
+  if (!player || player.kind !== "ai") {
+    const o = document.createElement("option");
+    o.value = "auto";
+    o.textContent = "Human player (no model)";
+    sel.appendChild(o);
+    sel.disabled = true;
+    btn.disabled = true;
+    return;
+  }
+  sel.disabled = false;
+  btn.disabled = false;
+  const caps = player.capabilities;
+  const opts = ["auto"].concat(caps && caps.supported ? caps.levels || [] : []);
+  for (const lv of opts) {
+    const o = document.createElement("option");
+    o.value = lv;
+    o.textContent = levelLabel(lv);
+    sel.appendChild(o);
+  }
+  const current = player.reasoning_effort || "auto";
+  sel.value = opts.includes(current) ? current : "auto";
+}
+
+async function applyLiveEffort() {
+  if (!state) return;
+  const side = $("effort-live-side").value === "black" ? "black" : "white";
+  const level = $("effort-live-select").value || "auto";
+  const player = state.players && state.players[side];
+  if (!player || player.kind !== "ai") {
+    toast("This player is Human — no reasoning effort to change.", "error", 4000);
+    return;
+  }
+  if (level === (player.reasoning_effort || "auto")) {
+    toast(`Reasoning effort is already ${level} for ${side}.`, "", 3000);
+    return;
+  }
+  const btn = $("effort-live-apply");
+  btn.disabled = true;
+  try {
+    const data = await api("/api/game/reasoning", { method: "POST", body: { side, reasoning_effort: level } });
+    if (data.state) setState(data.state);
+    toast(`${cap(side)} reasoning effort → ${level}`, "ok");
+  } catch (err) {
+    toast(err.message, "error", 5000);
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ---------------------------------------------------------------- game view
 function playerName(side) {
   if (!state) return cap(side);
@@ -744,6 +969,16 @@ function renderControls() {
 
   const retryBtn = $("btn-retry");
   retryBtn.hidden = !state.can_retry_ai;
+
+  const swapBtn = $("btn-swap");
+  const anyAi = Boolean(state.players && ((state.players.white && state.players.white.kind === "ai") || (state.players.black && state.players.black.kind === "ai")));
+  swapBtn.hidden = !(anyAi && (state.state === "running" || state.state === "paused"));
+  const effortRow = $("effort-live-row");
+  if (effortRow) {
+    const showEffort = anyAi && (state.state === "running" || state.state === "paused");
+    effortRow.hidden = !showEffort;
+    if (showEffort) refreshLiveEffortControls();
+  }
 }
 
 function renderHistory() {
@@ -892,6 +1127,14 @@ function describeEvent(ev) {
       return { cls: "type-clock", title: "Game resumed", detail: "" };
     case "ai_retry_requested":
       return { cls: "type-clock", title: `Retry requested · ${cap(d.side || "")}`, detail: "" };
+    case "player_changed":
+      return { cls: "type-clock", title: `Model / provider swapped · ${cap(d.side || "")}`, detail: d.message || "" };
+    case "reasoning_changed":
+      return { cls: "type-clock", title: `Reasoning effort changed · ${cap(d.side || "")}`, detail: d.message || "" };
+    case "chat":
+      return { cls: "type-undo", title: `${d.author || "Player"}: ${d.text || ""}`, detail: "table talk" };
+    case "review":
+      return { cls: "type-undo", title: `Final review · ${d.author || ""} (${d.model || "AI"})`, detail: d.text || d.error || "" };
     case "stale_response_ignored":
       return { cls: "type-clock", title: "Stale response ignored", detail: d.request_id || "" };
     case "internal_error":
@@ -937,6 +1180,93 @@ function renderFeed() {
     empty.className = "move-table-empty";
     empty.textContent = "No events yet.";
     container.appendChild(empty);
+  }
+}
+
+function renderChat() {
+  const el = $("chat-messages");
+  if (!el) return;
+  el.innerHTML = "";
+  const messages = (state && state.chat) || [];
+  if (!messages.length) {
+    const empty = document.createElement("div");
+    empty.className = "chat-empty";
+    empty.textContent = "No comments yet — players may drop a short message (optional, max 10 words).";
+    el.appendChild(empty);
+    return;
+  }
+  let newest = lastChatSeq;
+  for (const m of messages.slice(-60)) {
+    const item = document.createElement("div");
+    item.className = "chat-msg from-" + m.side + ((m.seq || 0) > lastChatSeq ? " new" : "");
+    const author = document.createElement("div");
+    author.className = "cm-author";
+    author.textContent = m.side === "white" ? `White · ${playerName("white")}` : m.side === "black" ? `Black · ${playerName("black")}` : "Human · You";
+    const text = document.createElement("div");
+    text.className = "cm-text";
+    text.textContent = m.text;
+    item.appendChild(author);
+    item.appendChild(text);
+    el.appendChild(item);
+    newest = Math.max(newest, m.seq || 0);
+  }
+  lastChatSeq = newest;
+  if (el.scrollTo) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  else el.scrollTop = el.scrollHeight;
+}
+
+function renderReviews() {
+  const panel = $("review-panel");
+  const el = $("review-messages");
+  if (!panel || !el || !state) return;
+  const reviews = state.reviews || [];
+  const show = state.state === "finished" || reviews.length > 0;
+  panel.hidden = !show;
+  if (!show) return;
+  el.innerHTML = "";
+  if (!reviews.length) {
+    const empty = document.createElement("div");
+    empty.className = "review-empty";
+    const players = state.players || {};
+    const hasAi = (players.white && players.white.kind === "ai") || (players.black && players.black.kind === "ai");
+    empty.textContent = hasAi ? "Waiting for the AI final review…" : "No AI players to review this game.";
+    el.appendChild(empty);
+    return;
+  }
+  for (const r of reviews) {
+    const item = document.createElement("div");
+    item.className = "review-item from-" + r.side;
+    const author = document.createElement("div");
+    author.className = "rv-author";
+    author.textContent = `${cap(r.side)} · ${r.model || "AI"} — final review`;
+    const text = document.createElement("div");
+    text.className = "rv-text";
+    text.textContent = r.text || `Review unavailable: ${r.error || "provider error"}`;
+    item.appendChild(author);
+    item.appendChild(text);
+    el.appendChild(item);
+  }
+  el.scrollTop = el.scrollHeight;
+}
+
+async function sendHumanChat() {
+  if (!state) return;
+  const input = $("chat-input");
+  const errEl = $("chat-error");
+  errEl.textContent = "";
+  const raw = input.value.trim();
+  if (!raw) return;
+  const words = raw.split(/\s+/).filter(Boolean);
+  if (words.length > 10) {
+    errEl.textContent = `Max 10 words allowed (${words.length} used).`;
+    return;
+  }
+  try {
+    const data = await api("/api/game/chat", { method: "POST", body: { text: raw } });
+    input.value = "";
+    if (data.state) setState(data.state);
+  } catch (err) {
+    errEl.textContent = err.message;
   }
 }
 
@@ -1054,6 +1384,8 @@ function renderGamePanels() {
   renderHistory();
   renderFeed();
   renderStats();
+  renderChat();
+  renderReviews();
   renderTabs();
 }
 
@@ -1069,6 +1401,10 @@ function setState(newState) {
     resultShownFor = null;
     closeModal("result-modal");
     if (board) board.setOrientation(state.human_side === "black" ? "black" : "white");
+    const players = state.players || {};
+    const aiSide = players.white && players.white.kind === "ai" ? "white" : (players.black && players.black.kind === "ai" ? "black" : "white");
+    const sideSel = $("effort-live-side");
+    if (sideSel) sideSel.value = aiSide;
   }
   showGameView();
   updateClockBaseFromState();
@@ -1292,6 +1628,9 @@ function handleEvent(ev) {
     case "timeout":
       toast(d.message || "Timeout", "error", 6000);
       break;
+    case "chat":
+      toast(`${d.author || "Player"}: ${d.text || ""}`, "ok", 4000);
+      break;
     default:
       break;
   }
@@ -1451,6 +1790,22 @@ function bindGameButtons() {
   $("btn-retry").addEventListener("click", retryHandler);
   $("btn-error-retry").addEventListener("click", retryHandler);
 
+  $("btn-swap").addEventListener("click", openSwapModal);
+  $("swap-side").addEventListener("change", () => swapLoadSide($("swap-side").value));
+  $("swap-provider").addEventListener("change", swapApplyProviderMeta);
+  $("swap-refresh").addEventListener("click", swapRefreshModels);
+  $("swap-test").addEventListener("click", swapTest);
+  $("swap-apply").addEventListener("click", applySwap);
+  $("chat-send").addEventListener("click", sendHumanChat);
+  $("chat-input").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      sendHumanChat();
+    }
+  });
+  $("effort-live-side").addEventListener("change", refreshLiveEffortControls);
+  $("effort-live-apply").addEventListener("click", applyLiveEffort);
+
   $("btn-flip").addEventListener("click", () => {
     if (board) board.flip();
   });
@@ -1491,7 +1846,7 @@ function bindGameButtons() {
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
-      for (const id of ["settings-modal", "promotion-modal", "result-modal"]) {
+      for (const id of ["settings-modal", "promotion-modal", "result-modal", "swap-modal"]) {
         if (!$(id).hidden) {
           closeModal(id);
           if (id === "promotion-modal") pendingPromotion = null;
@@ -1522,6 +1877,7 @@ async function init() {
     toast("Could not load provider list: " + err.message, "error", 6000);
   }
   initSetup();
+  initSwapModal();
   localTimer = setInterval(renderClocksInterpolated, 100);
   connectWS();
   try {
