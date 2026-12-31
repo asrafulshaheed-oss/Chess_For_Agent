@@ -1,5 +1,12 @@
 '/home/boss/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/Extra/ins.txt' previously I told my ai agent to work
-  on ins.txt , now it is half finished. your task is too analyze whole directory and work and complete the project. specially
-  might me tasks that are describing bottom of ins.txt, are still undone . however, take a look on everything first and work on
+  on ins.txt , now it is half finished or untested or still need some fixes or improvement. your task is too analyze whole directory and work and complete the project, test , fix bugs and make it perfect.  specially
+  might me tasks that are describing bottom of ins.txt, are still undone . however, take a look on everything first, understand the project and work on
 
-  also read all files in Extra folder and also don't forget to read extra1.md and extra2.md
+  also read all files in Extra folder and also don't forget to read extra1.md and extra2.md and also
+read bugs1.md  and bug1.md , they were previous bugs btw. look if still has bugs. or still not fixes
+
+also fet1.md fet2.md fet3.md fet4.md and new.md and new1.md , theme.md theme1.md read them too. look how much work done. how much work need to be done, what to fix , what to test etc. also look progress .
+while you read : fet1.md fet2.md fet3.md fet4.md and new.md and new1.md , theme.md  , you may find them conflicted with previous instructions at some specific points , however priotize : fet1.md fet2.md fet3.md fet4.md and new.md and new1.md , theme.md .
+double check everything, test everything , make it perfect.
+  ask before updating github repo both .
+don't upload api keys or secrets.

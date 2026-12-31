@@ -138,3 +138,6 @@ It's like context aware.
 
 
 also I can change reasoning effort in the middle of the game.
+White (mimo-v2.6-flash:free) wins — opponent ran out of move time. it is a bugs , ran out of move time , doesn't end the match . opponent can't give that move , that's it , now white will be able to move . after that opponent(black) get move time again to give a move. and so on. I hope you understand.
+
+also use anticheat system , no illegal move, but legal move definately allowed, no source  code of project changes to move pieces like ghost , use anticheat system. disallow ai agent to cheat.
