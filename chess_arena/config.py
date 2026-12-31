@@ -125,6 +125,25 @@ def redact_secrets(text: Any) -> str:
     return out
 
 
+_TOKEN_COUNT_KEYS = {
+    "max_tokens",
+    "max_completion_tokens",
+    "prompt_tokens",
+    "completion_tokens",
+    "total_tokens",
+    "tokens",
+    "token_count",
+    "token_budget",
+}
+
+
+def _is_secret_key(key: str) -> bool:
+    kl = key.lower()
+    if kl in _TOKEN_COUNT_KEYS:
+        return False
+    return any(s in kl for s in ("api_key", "apikey", "token", "secret", "authorization", "password"))
+
+
 def redact_obj(value: Any) -> Any:
     """Recursively redact secrets in nested JSON-like structures."""
     if isinstance(value, str):
@@ -134,7 +153,7 @@ def redact_obj(value: Any) -> Any:
         for k, v in value.items():
             kl = str(k).lower()
             is_flag = kl.startswith(("has_", "supports_")) or kl.endswith(("_env", "_available", "_present"))
-            is_secret = any(s in kl for s in ("api_key", "apikey", "token", "secret", "authorization", "password"))
+            is_secret = _is_secret_key(kl)
             if isinstance(v, bool) or is_flag:
                 result[k] = redact_obj(v)
             elif is_secret:
@@ -151,7 +170,7 @@ def safe_public_config(config: dict[str, Any]) -> dict[str, Any]:
     """Return a copy of a provider/player config with secrets removed."""
     out = dict(config)
     for key in list(out.keys()):
-        if any(s in key.lower() for s in ("api_key", "token", "secret")):
+        if _is_secret_key(key):
             out.pop(key, None)
     if out.get("api_key"):
         out["api_key"] = "[REDACTED]"

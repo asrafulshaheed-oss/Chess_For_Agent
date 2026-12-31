@@ -1,6 +1,7 @@
 """Provider registry and configuration resolution."""
 from __future__ import annotations
 
+import math
 from typing import Any
 from urllib.parse import urlsplit
 
@@ -123,6 +124,40 @@ def resolve_provider_config(data: dict[str, Any], *, allow_env_key: bool = True)
     if manual_param == "":
         manual_param = None
 
+    def _timeout_field(name: str, default: float) -> float:
+        raw = data.get(name)
+        if raw is None or raw == "":
+            return default
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            try:
+                raw = float(raw)
+            except (TypeError, ValueError):
+                raise ConfigError(f"{name} must be a positive number of seconds")
+        v = float(raw)
+        if not math.isfinite(v) or v <= 0:
+            raise ConfigError(f"{name} must be a positive finite number of seconds")
+        if v > 3600:
+            raise ConfigError(f"{name} must be at most 3600 seconds")
+        return v
+
+    from .base import (
+        DEFAULT_CONNECT_TIMEOUT,
+        DEFAULT_FIRST_TOKEN_TIMEOUT,
+        DEFAULT_HEADER_TIMEOUT,
+        DEFAULT_IDLE_TIMEOUT,
+    )
+
+    connect_timeout = _timeout_field("connect_timeout", DEFAULT_CONNECT_TIMEOUT)
+    header_timeout = _timeout_field("header_timeout", DEFAULT_HEADER_TIMEOUT)
+    first_token_timeout = _timeout_field("first_token_timeout", DEFAULT_FIRST_TOKEN_TIMEOUT)
+    idle_timeout = _timeout_field("idle_timeout", DEFAULT_IDLE_TIMEOUT)
+
+    stream_raw = data.get("stream", True)
+    if isinstance(stream_raw, str):
+        stream = stream_raw.strip().lower() not in ("0", "false", "no", "off", "")
+    else:
+        stream = bool(stream_raw)
+
     extra_headers: dict[str, str] = {}
     raw_headers = data.get("extra_headers")
     if isinstance(raw_headers, dict):
@@ -140,7 +175,11 @@ def resolve_provider_config(data: dict[str, Any], *, allow_env_key: bool = True)
         max_tokens=max_tokens,
         manual_reasoning_levels=manual_levels,
         manual_reasoning_parameter=manual_param,
-        stream=bool(data.get("stream", True)),
+        connect_timeout=connect_timeout,
+        header_timeout=header_timeout,
+        first_token_timeout=first_token_timeout,
+        idle_timeout=idle_timeout,
+        stream=stream,
         extra_headers=extra_headers,
     )
 

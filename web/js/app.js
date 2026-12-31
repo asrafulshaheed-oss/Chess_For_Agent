@@ -24,8 +24,160 @@ let settingsClock = null;
 let setupClock = null;
 let localTimer = null;
 
+let currentActivity = null;
+let activityOpen = false;
+let localOptions = {};
+let memoryMatches = [];
+let memorySelected = null;
+let audioCtx = null;
+
 const els = { white: null, black: null };
 const sideKind = { white: "ai", black: "ai" };
+
+// ------------------------------------------------------- arena options model
+const OPTIONS_STORAGE_KEY = "chessArenaOptionsV1";
+const OPTION_DEFS = [
+  { key: "activity_panel", type: "bool", label: "Thinking & activity panel", def: true },
+  { key: "streaming", type: "bool", label: "Stream output by default", def: true },
+  { key: "ai_commentary", type: "bool", label: "Optional AI commentary (max 10 words)", def: true },
+  { key: "post_game_reviews", type: "bool", label: "Post-game final reviews", def: true },
+  { key: "previous_match_memory", type: "bool", label: "Persistent match memory", def: true },
+  { key: "undo", type: "bool", label: "Human undo (Human vs AI only)", def: true },
+  {
+    key: "memory_scope",
+    type: "select",
+    label: "Memory scope",
+    def: "shared",
+    options: [
+      ["shared", "Shared (both players)"],
+      ["isolated", "Isolated per player"],
+    ],
+  },
+  { key: "memory_budget_chars", type: "number", label: "Memory context budget (chars)", def: 7000, min: 500, max: 60000, step: 500 },
+  { key: "time_warnings", type: "bool", label: "Dynamic time warnings", def: true },
+  { key: "animations", type: "bool", label: "Board & result animations", def: true },
+  { key: "sound", type: "bool", label: "Sound effects", def: false },
+  { key: "provider_retries", type: "number", label: "Provider retries (0–10)", def: 3, min: 0, max: 10, step: 1 },
+  { key: "invalid_retries", type: "number", label: "Invalid-move retries (0–10)", def: 5, min: 0, max: 10, step: 1 },
+  { key: "retry_delay_s", type: "number", label: "Retry base delay (s, blank = default)", def: null, min: 0, max: 60, step: 0.5, nullable: true },
+];
+const optionInputs = { setup: {}, settings: {} };
+
+function defaultOptions() {
+  const out = {};
+  for (const def of OPTION_DEFS) out[def.key] = def.def;
+  return out;
+}
+
+function loadSavedOptions() {
+  const out = defaultOptions();
+  try {
+    const raw = window.localStorage.getItem(OPTIONS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        for (const def of OPTION_DEFS) {
+          if (Object.prototype.hasOwnProperty.call(parsed, def.key)) out[def.key] = parsed[def.key];
+        }
+      }
+    }
+  } catch {
+    /* localStorage unavailable — defaults are fine */
+  }
+  return out;
+}
+
+function saveOptions(opts) {
+  try {
+    window.localStorage.setItem(OPTIONS_STORAGE_KEY, JSON.stringify(opts));
+  } catch {
+    /* ignore quota / privacy mode */
+  }
+}
+
+function buildOptionsUI(container, slot) {
+  if (!container) return;
+  container.innerHTML = "";
+  optionInputs[slot] = {};
+  for (const def of OPTION_DEFS) {
+    const label = document.createElement("label");
+    label.className = "option-item" + (def.type === "bool" ? " option-bool" : "");
+    const span = document.createElement("span");
+    span.textContent = def.label;
+    label.appendChild(span);
+    let input;
+    if (def.type === "bool") {
+      input = document.createElement("input");
+      input.type = "checkbox";
+      input.checked = Boolean(def.def);
+    } else if (def.type === "select") {
+      input = document.createElement("select");
+      for (const [val, text] of def.options) {
+        const o = document.createElement("option");
+        o.value = val;
+        o.textContent = text;
+        input.appendChild(o);
+      }
+      input.value = def.def;
+    } else {
+      input = document.createElement("input");
+      input.type = "number";
+      input.min = String(def.min);
+      input.max = String(def.max);
+      input.step = String(def.step);
+      if (def.nullable) input.placeholder = "default";
+      input.value = def.def === null || def.def === undefined ? "" : String(def.def);
+    }
+    input.dataset.optionKey = def.key;
+    input.setAttribute("aria-label", def.label);
+    label.appendChild(input);
+    container.appendChild(label);
+    optionInputs[slot][def.key] = input;
+  }
+}
+
+function writeOptionsTo(slot, opts) {
+  const inputs = optionInputs[slot] || {};
+  for (const def of OPTION_DEFS) {
+    const input = inputs[def.key];
+    if (!input) continue;
+    const val = Object.prototype.hasOwnProperty.call(opts, def.key) ? opts[def.key] : def.def;
+    if (def.type === "bool") input.checked = Boolean(val);
+    else input.value = val === null || val === undefined ? "" : String(val);
+  }
+}
+
+function readOptionsFrom(slot) {
+  const inputs = optionInputs[slot] || {};
+  const out = {};
+  for (const def of OPTION_DEFS) {
+    const input = inputs[def.key];
+    if (!input) continue;
+    if (def.type === "bool") {
+      out[def.key] = Boolean(input.checked);
+    } else if (def.type === "select") {
+      out[def.key] = input.value;
+    } else {
+      const raw = input.value.trim();
+      if (raw === "") {
+        if (def.nullable) out[def.key] = null;
+        continue;
+      }
+      const num = Number(raw);
+      out[def.key] = Number.isFinite(num) ? num : raw;
+    }
+  }
+  return out;
+}
+
+function applyLocalOptions(opts) {
+  localOptions = { ...defaultOptions(), ...(opts || {}) };
+  const animationsOn = localOptions.animations !== false;
+  document.body.classList.toggle("animations-off", !animationsOn);
+  document.body.classList.toggle("sound-on", Boolean(localOptions.sound));
+  const panel = $("activity-panel");
+  if (panel) panel.hidden = localOptions.activity_panel === false;
+}
 
 // ------------------------------------------------------------------ helpers
 function fmtDuration(sec) {
@@ -133,6 +285,12 @@ function getSideEls(side) {
     maxtok: p.querySelector(".f-maxtok"),
     manual: p.querySelector(".f-manual"),
     manualParam: p.querySelector(".f-manual-param"),
+    stream: p.querySelector(".f-stream"),
+    genTimeout: p.querySelector(".f-gen-timeout"),
+    connectTimeout: p.querySelector(".f-connect-timeout"),
+    headerTimeout: p.querySelector(".f-header-timeout"),
+    firstTokenTimeout: p.querySelector(".f-first-token-timeout"),
+    idleTimeout: p.querySelector(".f-idle-timeout"),
     testResult: p.querySelector(".test-result"),
   };
 }
@@ -189,6 +347,18 @@ function providerPayload(side) {
   if (e.manual.value.trim()) {
     p.manual_reasoning_levels = e.manual.value.trim();
     if (e.manualParam.value) p.manual_reasoning_parameter = e.manualParam.value;
+  }
+  p.stream = Boolean(e.stream && e.stream.checked);
+  const timeouts = [
+    ["connect_timeout", e.connectTimeout],
+    ["header_timeout", e.headerTimeout],
+    ["first_token_timeout", e.firstTokenTimeout],
+    ["idle_timeout", e.idleTimeout],
+  ];
+  for (const [key, input] of timeouts) {
+    if (!input || input.value.trim() === "") continue;
+    const num = Number(input.value);
+    if (Number.isFinite(num)) p[key] = num;
   }
   return p;
 }
@@ -332,8 +502,23 @@ function collectPlayer(side) {
   const p = providerPayload(side);
   p.kind = "ai";
   p.reasoning_effort = e.effort.value || "auto";
-  if (e.temp.value.trim() !== "") p.temperature = Number(e.temp.value);
-  if (e.maxtok.value.trim() !== "") p.max_tokens = Number(e.maxtok.value);
+  if (e.temp.value.trim() !== "") {
+    const t = Number(e.temp.value);
+    if (!Number.isFinite(t) || t < 0 || t > 2) {
+      throw new Error(`${cap(side)}: temperature must be a number between 0 and 2.`);
+    }
+    p.temperature = t;
+  }
+  if (e.maxtok.value.trim() !== "") {
+    const mt = Number(e.maxtok.value);
+    if (!Number.isFinite(mt) || mt < 1 || !Number.isInteger(mt)) {
+      throw new Error(`${cap(side)}: max tokens must be a positive integer.`);
+    }
+    p.max_tokens = mt;
+  }
+  if (e.genTimeout && e.genTimeout.value.trim() !== "") {
+    p.generation_timeout = Number(e.genTimeout.value);
+  }
   return p;
 }
 
@@ -478,6 +663,7 @@ function initSetup() {
       })
     );
     e.provider.addEventListener("change", () => {
+      e.key.value = "";
       applyProvider(side);
       $("setup-error").textContent = "";
     });
@@ -499,6 +685,12 @@ function initSetup() {
     hint: "clock-hint",
   });
   setupClock.update();
+  buildOptionsUI($("setup-options-grid"), "setup");
+  buildOptionsUI($("settings-options-grid"), "settings");
+  const savedOptions = loadSavedOptions();
+  writeOptionsTo("setup", savedOptions);
+  writeOptionsTo("settings", savedOptions);
+  applyLocalOptions(savedOptions);
 }
 
 async function startGame() {
@@ -513,8 +705,15 @@ async function startGame() {
     errEl.textContent = clock.message;
     return;
   }
-  const white = collectPlayer("white");
-  const black = collectPlayer("black");
+  let white;
+  let black;
+  try {
+    white = collectPlayer("white");
+    black = collectPlayer("black");
+  } catch (err) {
+    errEl.textContent = err.message;
+    return;
+  }
   for (const [side, cfg] of [["white", white], ["black", black]]) {
     if (cfg.kind !== "ai") continue;
     if (!cfg.provider) {
@@ -529,15 +728,24 @@ async function startGame() {
       errEl.textContent = `${cap(side)}: enter the ${cfg.provider === "colab" ? "Colab tunnel URL" : "base URL"}.`;
       return;
     }
+    for (const key of ["generation_timeout", "connect_timeout", "header_timeout", "first_token_timeout", "idle_timeout"]) {
+      if (cfg[key] !== undefined && (!Number.isFinite(cfg[key]) || cfg[key] <= 0 || cfg[key] > 3600)) {
+        errEl.textContent = `${cap(side)}: ${key.replace(/_/g, " ")} must be a positive number up to 3600 seconds.`;
+        return;
+      }
+    }
   }
+  const options = readOptionsFrom("setup");
   const btn = $("btn-start");
   btn.disabled = true;
   btn.textContent = "Starting…";
   try {
     await api("/api/game/new", {
       method: "POST",
-      body: { white, black, clock: { total_limit: clock.total_limit, move_limit: clock.move_limit } },
+      body: { white, black, clock: { total_limit: clock.total_limit, move_limit: clock.move_limit }, options },
     });
+    saveOptions(options);
+    applyLocalOptions(options);
     const started = await api("/api/game/start", { method: "POST", body: {} });
     setState(started.state);
     toast("Game started.", "ok");
@@ -553,11 +761,13 @@ async function startGame() {
 let swapCaps = null;
 function swapProviderPayload() {
   return {
+    side: $("swap-side").value,
     provider: $("swap-provider").value,
     base_url: $("swap-base").value.trim(),
     api_key: $("swap-key").value.trim(),
     model: $("swap-model").value.trim(),
     reasoning_effort: $("swap-effort").value || "auto",
+    stream: Boolean($("swap-stream") && $("swap-stream").checked),
   };
 }
 function renderSwapEffort(caps) {
@@ -611,6 +821,7 @@ function swapLoadSide(side) {
   renderSwapEffort(swapCaps);
   $("swap-effort").value = player.reasoning_effort || "auto";
   if (![...$("swap-effort").options].some((o) => o.value === $("swap-effort").value)) $("swap-effort").value = "auto";
+  if ($("swap-stream")) $("swap-stream").checked = player.stream !== false;
 }
 function openSwapModal() {
   if (!state) return;
@@ -846,6 +1057,11 @@ function renderStrips() {
       badgeEl.hidden = false;
       badgeEl.textContent = isAi ? "To move" : "Your move";
     }
+    const tc = Number(player.timeout_count || 0);
+    if (tc > 0) {
+      badgeEl.hidden = false;
+      badgeEl.textContent = (badgeEl.textContent ? badgeEl.textContent + " · " : "") + `⏱ ${tc}`;
+    }
   }
 }
 
@@ -859,6 +1075,70 @@ function updateThinkingBox() {
     const name = playerName(state.thinking_side);
     $("thinking-text").textContent = `${cap(state.thinking_side)} · ${name} is thinking (attempt ${req.attempt || 1})`;
   }
+}
+
+function renderActivity() {
+  const panel = $("activity-panel");
+  if (!panel) return;
+  const opts = (state && state.options) || localOptions || {};
+  if (opts.activity_panel === false) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const body = $("activity-body");
+  const toggle = $("btn-activity-toggle");
+  if (body) body.hidden = !activityOpen;
+  if (toggle) {
+    toggle.setAttribute("aria-expanded", String(activityOpen));
+    toggle.textContent = activityOpen ? "👁 Hide Thinking / Activity" : "👁 Open Thinking / Activity";
+  }
+  const act = currentActivity || (state && state.activity) || null;
+  const meta = $("activity-meta");
+  const note = $("activity-note");
+  const rLabel = $("activity-reasoning-label");
+  const rEl = $("activity-reasoning");
+  const cLabel = $("activity-content-label");
+  const cEl = $("activity-content");
+  if (!meta || !note || !rEl || !cEl) return;
+  if (!act) {
+    meta.textContent = "No active model request.";
+    note.textContent = "Reasoning/activity appears only when the provider actually exposes it — nothing is fabricated.";
+    rLabel.hidden = true;
+    rEl.hidden = true;
+    cLabel.hidden = true;
+    cEl.hidden = true;
+    rEl.textContent = "";
+    cEl.textContent = "";
+    return;
+  }
+  const bits = [];
+  bits.push(cap(act.side || ""));
+  if (act.model) bits.push(act.model);
+  if (act.provider) bits.push(act.provider);
+  bits.push(`stage ${act.stage || "request_sent"}`);
+  if (act.attempt) bits.push(`attempt ${act.attempt}`);
+  if (act.elapsed_s !== null && act.elapsed_s !== undefined) bits.push(`${fmtDuration(act.elapsed_s)} elapsed`);
+  if (act.ttft_ms !== null && act.ttft_ms !== undefined) bits.push(`first output ${fmtMs(act.ttft_ms)}`);
+  if (act.chunks) bits.push(`${act.chunks} content chunk(s)`);
+  if (act.reasoning_chunks) bits.push(`${act.reasoning_chunks} reasoning chunk(s)`);
+  if (act.done) bits.push("done");
+  meta.textContent = bits.join(" · ");
+  note.textContent = act.note || (act.reasoning_exposed
+    ? "Provider-exposed reasoning/activity output."
+    : "Provider did not expose reasoning text; only real progress and streamed response output are shown.");
+  const rText = act.reasoning_text || "";
+  const showR = Boolean(act.reasoning_exposed || rText);
+  rLabel.hidden = !showR;
+  rEl.hidden = !showR;
+  rEl.textContent = rText || (act.reasoning_exposed ? "Waiting for exposed reasoning…" : "");
+  const cText = act.content_preview || "";
+  const showC = Boolean(cText);
+  cLabel.hidden = !showC;
+  cEl.hidden = !showC;
+  cEl.textContent = cText;
+  if (showR) rEl.scrollTop = rEl.scrollHeight;
+  if (showC) cEl.scrollTop = cEl.scrollHeight;
 }
 
 function renderClocks(c) {
@@ -912,10 +1192,21 @@ function renderClocksInterpolated() {
     remaining_move: c.remaining_move === null || c.remaining_move === undefined ? null : Math.max(0, c.remaining_move - delta),
   };
   renderClocks(view);
+  const elapsedEl = $("match-elapsed");
+  if (elapsedEl) {
+    elapsedEl.textContent = `Match elapsed: ${fmtDuration(view.elapsed_total || 0)} · ${state.state}`;
+  }
   if (clockBase.thinking) {
     const elapsed = (clockBase.thinkingElapsed || 0) + delta;
     $("thinking-elapsed").textContent = fmtDuration(elapsed);
   }
+}
+
+function timeoutSummaryText(st) {
+  const ps = (st && st.players) || {};
+  const w = (ps.white && ps.white.timeout_count) || 0;
+  const b = (ps.black && ps.black.timeout_count) || 0;
+  return `Timeouts: White ${w} · Black ${b}`;
 }
 
 function renderStatusPanel() {
@@ -949,7 +1240,7 @@ function renderStatusPanel() {
 
   const resBanner = $("result-banner");
   resBanner.hidden = !state.result;
-  if (state.result) resBanner.textContent = state.result.result_text;
+  if (state.result) resBanner.textContent = `${state.result.result_text} · ${timeoutSummaryText(state)}`;
 }
 
 function renderControls() {
@@ -1118,7 +1409,24 @@ function describeEvent(ev) {
     case "ai_error":
       return { cls: "type-error", title: `AI failure · ${cap(d.side || "")}`, detail: d.message || "" };
     case "timeout":
-      return { cls: "type-error", title: "Timeout", detail: d.message || "" };
+      return {
+        cls: d.channel === "total" ? "type-error" : "type-warning",
+        title: d.channel === "total" ? "Total match time expired" : "Move time expired — turn skipped",
+        detail: d.message || ((d.side ? cap(d.side) + " ran out of move time — turn skipped." : "")),
+      };
+    case "MOVE_TIMEOUT":
+    case "MOVE_TIMEOUT_SKIP":
+      return {
+        cls: "type-warning",
+        title: `Timeout — turn skipped · ${cap(d.player || d.side || "")}`,
+        detail: `${d.message || ""} · move ${d.move_number ?? "?"} · limit ${d.move_time_limit_seconds ?? "?"}s · elapsed ${d.elapsed_seconds ?? "?"}s · count ${d.timeout_count_for_player ?? 0} · next ${cap(d.next_player || "")}`,
+      };
+    case "CHEAT_ATTEMPT":
+      return { cls: "type-error", title: `Anti-cheat rejection · ${d.actor || d.side || ""}`, detail: `${d.reason || "unauthorized action"}${d.route ? " · " + d.route : ""}` };
+    case "ILLEGAL_MOVE":
+      return { cls: "type-error", title: `Illegal move rejected · ${cap(d.player || d.side || "")}`, detail: d.error || "" };
+    case "REASONING_CHANGE":
+      return { cls: "type-clock", title: `Reasoning effort changed · ${cap(d.side || "")}`, detail: `${d.old ?? d.old_level ?? "?"} → ${d.new ?? d.new_level ?? "?"}` };
     case "resign":
       return { cls: "type-warning", title: "Resignation", detail: `${cap(d.side || "")} resigned` };
     case "game_paused":
@@ -1150,6 +1458,8 @@ function renderFeed() {
   const events = (state.events || []).slice().reverse();
   let count = 0;
   for (const ev of events) {
+    if (ev.type === "MOVE_TIMEOUT_SKIP") continue;
+    if (ev.type === "timeout" && ev.data && ev.data.channel === "move") continue;
     const desc = describeEvent(ev);
     if (!desc) continue;
     const item = document.createElement("div");
@@ -1249,6 +1559,49 @@ function renderReviews() {
   el.scrollTop = el.scrollHeight;
 }
 
+function countWords(text) {
+  const raw = String(text || "").trim();
+  return raw ? raw.split(/\s+/).filter(Boolean).length : 0;
+}
+
+function updateChatCounter() {
+  const input = $("chat-input");
+  const el = $("chat-count");
+  if (!input || !el) return;
+  const n = countWords(input.value);
+  el.textContent = `${n} / 10 words`;
+  el.classList.toggle("over", n > 10);
+}
+
+function soundIsOn() {
+  const opts = (state && state.options) || localOptions || {};
+  return Boolean(opts.sound);
+}
+
+function playTone(freq, dur = 0.09, kind = "sine", gainValue = 0.05) {
+  if (!soundIsOn()) return;
+  try {
+    const Ctx = window.AudioContext || window.webkitAudioContext;
+    if (!Ctx) return;
+    if (!audioCtx) audioCtx = new Ctx();
+    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
+    const osc = audioCtx.createOscillator();
+    const gain = audioCtx.createGain();
+    osc.type = kind;
+    osc.frequency.value = freq;
+    gain.gain.value = gainValue;
+    osc.connect(gain);
+    gain.connect(audioCtx.destination);
+    const now = audioCtx.currentTime;
+    gain.gain.setValueAtTime(gainValue, now);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
+    osc.start(now);
+    osc.stop(now + dur + 0.02);
+  } catch {
+    /* audio is best-effort */
+  }
+}
+
 async function sendHumanChat() {
   if (!state) return;
   const input = $("chat-input");
@@ -1259,15 +1612,280 @@ async function sendHumanChat() {
   const words = raw.split(/\s+/).filter(Boolean);
   if (words.length > 10) {
     errEl.textContent = `Max 10 words allowed (${words.length} used).`;
+    updateChatCounter();
     return;
   }
   try {
     const data = await api("/api/game/chat", { method: "POST", body: { text: raw } });
     input.value = "";
+    updateChatCounter();
     if (data.state) setState(data.state);
   } catch (err) {
     errEl.textContent = err.message;
   }
+}
+
+// ------------------------------------------------------------ match memory UI
+function fmtDate(ts) {
+  if (!ts) return "—";
+  try {
+    return new Date(Number(ts) * 1000).toLocaleString();
+  } catch {
+    return String(ts);
+  }
+}
+
+function memEl(tag, cls, text) {
+  const el = document.createElement(tag);
+  if (cls) el.className = cls;
+  if (text !== undefined && text !== null) el.textContent = String(text);
+  return el;
+}
+
+async function openMemoryModal() {
+  openModal("memory-modal");
+  $("memory-status").textContent = "Loading match history…";
+  await refreshMemoryList();
+}
+
+async function refreshMemoryList() {
+  const status = $("memory-status");
+  const q = ($("memory-search").value || "").trim();
+  const side = $("memory-side").value;
+  const result = $("memory-result").value;
+  const params = new URLSearchParams();
+  if (q) params.set("q", q);
+  if (side) params.set("side", side);
+  if (result) params.set("result", result);
+  params.set("limit", "300");
+  try {
+    const data = await api(`/api/memory/search?${params.toString()}`);
+    memoryMatches = data.matches || [];
+    const total = data.total ?? memoryMatches.length;
+    status.textContent = `${memoryMatches.length} shown of ${total} saved match record(s)` + (q ? ` · search “${q}”` : "");
+    renderMemoryList();
+  } catch (err) {
+    status.textContent = "Could not load match history: " + err.message;
+  }
+}
+
+function renderMemoryList() {
+  const list = $("memory-list");
+  list.innerHTML = "";
+  if (!memoryMatches.length) {
+    list.appendChild(memEl("div", "memory-empty", "No saved matches match your filters yet."));
+    return;
+  }
+  for (const rec of memoryMatches) {
+    const id = String(rec.id || rec.match_id || "");
+    const item = document.createElement("button");
+    item.type = "button";
+    item.className = "memory-item" + (memorySelected && (memorySelected.id === id || memorySelected.match_id === id) ? " active" : "");
+    item.dataset.matchId = id;
+    const res = rec.result || {};
+    const top = memEl("div", "memory-item-top");
+    top.appendChild(memEl("strong", "memory-result", res.text || res.result_text || "—"));
+    top.appendChild(memEl("span", "memory-date", fmtDate(rec.finished_at || rec.saved_at || rec.started_at)));
+    item.appendChild(top);
+    const players = `${(rec.white && (rec.white.name || rec.white.model || rec.white.kind)) || "White"} vs ${(rec.black && (rec.black.name || rec.black.model || rec.black.kind)) || "Black"}`;
+    item.appendChild(memEl("div", "memory-players", players));
+    const moves = Array.isArray(rec.moves) ? rec.moves.length : (rec.move_count || 0);
+    const tags = [];
+    if (moves) tags.push(`${moves} half-move(s)`);
+    if (res.reason) tags.push(String(res.reason).replace(/_/g, " "));
+    if (rec.reviews && rec.reviews.length) tags.push(`${rec.reviews.length} review(s)`);
+    item.appendChild(memEl("div", "memory-meta", tags.join(" · ") || id));
+    item.addEventListener("click", () => loadMemoryDetail(id));
+    list.appendChild(item);
+  }
+}
+
+async function loadMemoryDetail(id) {
+  const detail = $("memory-detail");
+  detail.innerHTML = "";
+  detail.appendChild(memEl("div", "memory-empty", "Loading record…"));
+  try {
+    const data = await api(`/api/memory/${encodeURIComponent(id)}`);
+    memorySelected = data.match || null;
+    renderMemoryList();
+    renderMemoryDetail();
+  } catch (err) {
+    detail.innerHTML = "";
+    detail.appendChild(memEl("div", "memory-empty", "Could not load record: " + err.message));
+  }
+}
+
+function renderMemoryDetail() {
+  const detail = $("memory-detail");
+  detail.innerHTML = "";
+  const rec = memorySelected;
+  if (!rec) {
+    detail.appendChild(memEl("div", "memory-empty", "Select a match to inspect its full record, reviews, mistakes and PGN."));
+    return;
+  }
+  const id = String(rec.id || rec.match_id || "");
+  const head = memEl("div", "memory-detail-head");
+  const titleWrap = memEl("div");
+  const res = rec.result || {};
+  titleWrap.appendChild(memEl("h4", "memory-detail-title", res.text || res.result_text || "Match record"));
+  titleWrap.appendChild(memEl("div", "memory-detail-id", `ID ${id} · ${fmtDate(rec.finished_at || rec.saved_at || rec.started_at)}`));
+  head.appendChild(titleWrap);
+  const delBtn = document.createElement("button");
+  delBtn.type = "button";
+  delBtn.className = "btn btn-danger-ghost btn-sm";
+  delBtn.textContent = "Delete match";
+  delBtn.addEventListener("click", () => deleteMemoryMatch(id));
+  head.appendChild(delBtn);
+  detail.appendChild(head);
+
+  const grid = memEl("div", "memory-detail-grid");
+  for (const side of ["white", "black"]) {
+    const pl = rec[side] || {};
+    const card = memEl("div", "memory-card");
+    card.appendChild(memEl("div", "mc-label", cap(side) + " player"));
+    card.appendChild(memEl("div", "mc-value", pl.name || pl.model || pl.kind || "—"));
+    const metaBits = [];
+    if (pl.kind) metaBits.push(pl.kind);
+    if (pl.provider) metaBits.push(pl.provider);
+    if (pl.model && pl.model !== pl.name) metaBits.push(pl.model);
+    if (pl.identity_key) metaBits.push(pl.identity_key);
+    card.appendChild(memEl("div", "mc-meta", metaBits.join(" · ")));
+    grid.appendChild(card);
+  }
+  detail.appendChild(grid);
+
+  const facts = [];
+  if (res.reason) facts.push(`Reason: ${String(res.reason).replace(/_/g, " ")}`);
+  if (res.duration_s !== undefined && res.duration_s !== null) facts.push(`Duration: ${fmtDuration(res.duration_s)}`);
+  if (rec.undo_count) facts.push(`Human undos: ${rec.undo_count}`);
+  if (rec.time_control) facts.push(`Time control: ${typeof rec.time_control === "string" ? rec.time_control : JSON.stringify(rec.time_control)}`);
+  if (rec.moves_detail && rec.moves_detail.length) facts.push(`${rec.moves_detail.length} moves recorded`);
+  detail.appendChild(memEl("div", "memory-facts", facts.join(" · ")));
+
+  const moves = Array.isArray(rec.moves) ? rec.moves : [];
+  if (moves.length) {
+    detail.appendChild(memEl("div", "memory-section-title", "Moves"));
+    detail.appendChild(memEl("pre", "memory-moves", moves.join(" ")));
+  }
+
+  const comments = rec.comments || [];
+  if (comments.length) {
+    detail.appendChild(memEl("div", "memory-section-title", "Table talk"));
+    const list = memEl("div", "memory-comments");
+    for (const c of comments) {
+      list.appendChild(memEl("div", "memory-comment", `${c.author || c.side || "Player"}: ${c.text || ""}`));
+    }
+    detail.appendChild(list);
+  }
+
+  const mistakes = rec.key_mistakes || [];
+  if (mistakes.length) {
+    detail.appendChild(memEl("div", "memory-section-title", "Recorded mistakes / incidents"));
+    const ul = document.createElement("ul");
+    ul.className = "memory-list-plain";
+    for (const m of mistakes) {
+      const li = document.createElement("li");
+      li.textContent = `${m.player || ""} · ${m.kind || "event"}: ${m.note || ""}`;
+      ul.appendChild(li);
+    }
+    detail.appendChild(ul);
+  }
+
+  const turning = rec.turning_points || [];
+  if (turning.length) {
+    detail.appendChild(memEl("div", "memory-section-title", "Turning points"));
+    const ul = document.createElement("ul");
+    ul.className = "memory-list-plain";
+    for (const t of turning) {
+      const li = document.createElement("li");
+      li.textContent = typeof t === "string" ? t : `${t.move || t.san || ""} ${t.note || t.kind || ""}`.trim();
+      ul.appendChild(li);
+    }
+    detail.appendChild(ul);
+  }
+
+  const reviews = rec.reviews || [];
+  detail.appendChild(memEl("div", "memory-section-title", "Final reviews"));
+  if (!reviews.length) {
+    detail.appendChild(memEl("div", "memory-empty small", "No final reviews saved for this match."));
+  } else {
+    for (const r of reviews) {
+      const box = memEl("div", "memory-review");
+      box.appendChild(memEl("div", "mr-author", `${cap(r.side || r.author || "")} · ${r.model || "AI"} — final review`));
+      box.appendChild(memEl("div", "mr-text", r.text || `Review unavailable: ${r.error || "provider error"}`));
+      detail.appendChild(box);
+    }
+  }
+
+  if (rec.pgn) {
+    detail.appendChild(memEl("div", "memory-section-title", "PGN"));
+    detail.appendChild(memEl("pre", "memory-pgn", rec.pgn));
+    const pgnBtn = document.createElement("button");
+    pgnBtn.type = "button";
+    pgnBtn.className = "btn btn-ghost btn-sm";
+    pgnBtn.textContent = "Download PGN";
+    pgnBtn.addEventListener("click", () => {
+      const blob = new Blob([rec.pgn || ""], { type: "application/x-chess-pgn" });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = `chess_arena_${id || "match"}.pgn`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    });
+    detail.appendChild(pgnBtn);
+  }
+}
+
+let memoryDeleteBusy = false;
+async function deleteMemoryMatch(id) {
+  if (memoryDeleteBusy) return;
+  if (!window.confirm("Delete this match record, its saved reviews and comments? This cannot be undone.")) return;
+  memoryDeleteBusy = true;
+  try {
+    await api(`/api/memory/${encodeURIComponent(id)}`, { method: "DELETE" });
+    memorySelected = null;
+    renderMemoryDetail();
+    if (state) {
+      try {
+        const st = await api("/api/game/state");
+        if (st && st.state) setState(st.state);
+      } catch {
+        /* state refresh is best-effort */
+      }
+    }
+    await refreshMemoryList();
+    toast("Match record deleted.", "ok");
+  } catch (err) {
+    $("memory-status").textContent = "Delete failed: " + err.message;
+  } finally {
+    memoryDeleteBusy = false;
+  }
+}
+
+async function clearAllMemory() {
+  if (!window.confirm("Clear ALL saved match records, reviews and comments? This cannot be undone.")) return;
+  try {
+    const data = await api("/api/memory", { method: "DELETE", body: {} });
+    memorySelected = null;
+    renderMemoryDetail();
+    await refreshMemoryList();
+    if (data && data.state) setState(data.state);
+    toast(`Cleared ${data.cleared ?? 0} match record(s).`, "ok");
+  } catch (err) {
+    $("memory-status").textContent = "Clear failed: " + err.message;
+  }
+}
+
+function downloadMemoryExport() {
+  const a = document.createElement("a");
+  a.href = "/api/memory/export";
+  a.download = "chess_arena_memory_export.json";
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
 }
 
 function renderStats() {
@@ -1288,7 +1906,7 @@ function renderStats() {
     strong.textContent = state.result.result_text;
     box.appendChild(strong);
     const meta = document.createElement("div");
-    meta.textContent = `Duration ${fmtDuration(state.result.duration_s)} · Captured — White ${state.result.captured.white_count}, Black ${state.result.captured.black_count}`;
+    meta.textContent = `Duration ${fmtDuration(state.result.duration_s)} · Captured — White ${state.result.captured.white_count}, Black ${state.result.captured.black_count} · ${timeoutSummaryText(state)}`;
     box.appendChild(meta);
     panel.appendChild(box);
   } else {
@@ -1386,6 +2004,8 @@ function renderGamePanels() {
   renderStats();
   renderChat();
   renderReviews();
+  renderActivity();
+  updateChatCounter();
   renderTabs();
 }
 
@@ -1397,14 +2017,18 @@ function setState(newState) {
     return;
   }
   const matchChanged = !prev || prev.match_id !== state.match_id;
+  if (state.options) applyLocalOptions(state.options);
   if (matchChanged) {
     resultShownFor = null;
+    currentActivity = state.activity || null;
     closeModal("result-modal");
     if (board) board.setOrientation(state.human_side === "black" ? "black" : "white");
     const players = state.players || {};
     const aiSide = players.white && players.white.kind === "ai" ? "white" : (players.black && players.black.kind === "ai" ? "black" : "white");
     const sideSel = $("effort-live-side");
     if (sideSel) sideSel.value = aiSide;
+  } else if (state.activity && (!currentActivity || (state.activity.updated_at || 0) >= (currentActivity.updated_at || 0))) {
+    currentActivity = state.activity;
   }
   showGameView();
   updateClockBaseFromState();
@@ -1462,6 +2086,7 @@ function openSettingsModal() {
   if (!state) return;
   const c = state.clock || {};
   settingsClock.setFromLimits(c.total_limit, c.move_limit, c.mode || 1);
+  writeOptionsTo("settings", state.options || localOptions);
   $("settings-error").textContent = "";
   openModal("settings-modal");
 }
@@ -1481,9 +2106,20 @@ async function applyClockSettings() {
       method: "POST",
       body: { total_limit: v.total_limit, move_limit: v.move_limit },
     });
-    if (data.state) setState(data.state);
+    let finalState = data.state;
+    const options = readOptionsFrom("settings");
+    try {
+      const optData = await api("/api/game/options", { method: "POST", body: options });
+      if (optData.state) finalState = optData.state;
+      saveOptions(options);
+      applyLocalOptions(options);
+    } catch (optErr) {
+      if (finalState) setState(finalState);
+      throw optErr;
+    }
+    if (finalState) setState(finalState);
     closeModal("settings-modal");
-    toast("Clock settings updated — both players were notified.", "ok");
+    toast("Clock and arena options updated — both players were notified.", "ok");
   } catch (err) {
     errEl.textContent = err.message;
   } finally {
@@ -1589,6 +2225,7 @@ function handleEvent(ev) {
       break;
     case "move_rejected":
       toast(`Rejected ${cap(d.side || "")} attempt: ${d.error || "invalid move"}`, "error", 5500);
+      playTone(180, 0.16, "sawtooth", 0.04);
       break;
     case "provider_error":
       toast(`${cap(d.side || "")} provider error: ${(d.error && d.error.message) || "unknown"}`, "error", 6000);
@@ -1617,6 +2254,8 @@ function handleEvent(ev) {
           if (resultShownFor !== key) {
             resultShownFor = key;
             showResultModal(r);
+            playTone(440, 0.18, "triangle");
+            setTimeout(() => playTone(660, 0.22, "triangle"), 140);
           }
         }
       }
@@ -1626,10 +2265,24 @@ function handleEvent(ev) {
       toast(`${cap(d.side || "")} resigned.`, "warn");
       break;
     case "timeout":
-      toast(d.message || "Timeout", "error", 6000);
+      if (d.channel === "total") toast(d.message || "Total match time expired.", "error", 6000);
+      else toast(d.message || `${cap(d.side || "")} ran out of move time — turn skipped.`, "", 5000);
+      break;
+    case "MOVE_TIMEOUT":
+      if (d.human_message && state && state.mode === "human_vs_ai" && d.player === state.human_side) {
+        // Human-specific neutral notice; AI turn skips already toasted via "timeout".
+        toast("You ran out of time — your turn was skipped.", "", 5000);
+      }
+      break;
+    case "CHEAT_ATTEMPT":
+      toast(d.reason || "Unauthorized action rejected and audited.", "error", 5500);
       break;
     case "chat":
       toast(`${d.author || "Player"}: ${d.text || ""}`, "ok", 4000);
+      playTone(520, 0.07, "triangle");
+      break;
+    case "move_accepted":
+      playTone(640, 0.06, "sine");
       break;
     default:
       break;
@@ -1643,6 +2296,12 @@ function handleMessage(msg) {
   } else if (msg.type === "event") {
     if (msg.state) setState(msg.state);
     handleEvent(msg.event);
+  } else if (msg.type === "activity") {
+    if (!state || msg.match_id === state.match_id) {
+      currentActivity = msg.activity || null;
+      if (state) state.activity = currentActivity;
+      renderActivity();
+    }
   } else if (msg.type === "clock") {
     if (!state) return;
     clockBase = {
@@ -1745,6 +2404,10 @@ function bindGameButtons() {
 
   $("btn-settings").addEventListener("click", openSettingsModal);
   $("btn-apply-clock").addEventListener("click", applyClockSettings);
+  $("btn-activity-toggle").addEventListener("click", () => {
+    activityOpen = !activityOpen;
+    renderActivity();
+  });
 
   $("btn-undo").addEventListener("click", async () => {
     try {
@@ -1797,12 +2460,25 @@ function bindGameButtons() {
   $("swap-test").addEventListener("click", swapTest);
   $("swap-apply").addEventListener("click", applySwap);
   $("chat-send").addEventListener("click", sendHumanChat);
+  $("chat-input").addEventListener("input", updateChatCounter);
   $("chat-input").addEventListener("keydown", (ev) => {
     if (ev.key === "Enter") {
       ev.preventDefault();
       sendHumanChat();
     }
   });
+  $("btn-memory").addEventListener("click", openMemoryModal);
+  $("memory-search-btn").addEventListener("click", refreshMemoryList);
+  $("memory-search").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") {
+      ev.preventDefault();
+      refreshMemoryList();
+    }
+  });
+  $("memory-side").addEventListener("change", refreshMemoryList);
+  $("memory-result").addEventListener("change", refreshMemoryList);
+  $("memory-export").addEventListener("click", downloadMemoryExport);
+  $("memory-clear").addEventListener("click", clearAllMemory);
   $("effort-live-side").addEventListener("change", refreshLiveEffortControls);
   $("effort-live-apply").addEventListener("click", applyLiveEffort);
 
@@ -1830,7 +2506,7 @@ function bindGameButtons() {
     })
   );
 
-  for (const id of ["settings-modal", "promotion-modal", "result-modal"]) {
+  for (const id of ["settings-modal", "promotion-modal", "result-modal", "memory-modal"]) {
     const backdrop = $(id);
     backdrop.addEventListener("click", (ev) => {
       if (ev.target === backdrop) {
@@ -1846,7 +2522,7 @@ function bindGameButtons() {
 
   document.addEventListener("keydown", (ev) => {
     if (ev.key === "Escape") {
-      for (const id of ["settings-modal", "promotion-modal", "result-modal", "swap-modal"]) {
+      for (const id of ["settings-modal", "promotion-modal", "result-modal", "swap-modal", "memory-modal"]) {
         if (!$(id).hidden) {
           closeModal(id);
           if (id === "promotion-modal") pendingPromotion = null;

@@ -160,6 +160,9 @@ section{scroll-margin-top:76px}
 .chat-msg .cm-text{font-weight:600}
 .chat-input-row{display:flex;gap:6px;padding:10px 12px;border-top:1px solid var(--line);background:var(--surface2)}
 .chat-input-row input{flex:1 1 auto;min-width:0;padding:8px 10px;border-radius:9px;border:1px solid var(--line2);background:#fffefb;font-size:.82rem;min-height:34px}
+.chat-meta{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.chat-count{font-size:.66rem;font-weight:700;color:var(--muted);font-variant-numeric:tabular-nums}
+.chat-count.over{color:var(--danger)}
 .chat-error{padding:0 12px 8px;font-size:.72rem;color:var(--danger);font-weight:600}
 .chat-error:empty{display:none}
 .chat-msg.new{animation:chatIn .34s cubic-bezier(.2,1.3,.4,1) both}
@@ -216,7 +219,8 @@ section{scroll-margin-top:76px}
 .confetti{position:absolute;inset:0;pointer-events:none;overflow:hidden}
 .confetti i{position:absolute;top:-14px;width:8px;height:14px;border-radius:2px;opacity:.9;animation:confettiFall linear forwards}
 @keyframes confettiFall{0%{transform:translateY(-20px) rotate(0deg);opacity:1}100%{transform:translateY(120vh) rotate(720deg);opacity:.85}}
-@media (prefers-reduced-motion: reduce){.board-overlay,.board-overlay *,.confetti i{animation:none!important}}
+@media (prefers-reduced-motion: reduce){*,*::before,*::after{animation-duration:.001ms!important;animation-iteration-count:1!important;transition-duration:.001ms!important;scroll-behavior:auto!important}.board-overlay,.board-overlay *,.confetti i{animation:none!important}}
+body.animations-off *,body.animations-off *::before,body.animations-off *::after{animation:none!important;transition:none!important}
 @media(max-width:860px){.setup-grid{grid-template-columns:1fr}.opt-grid{grid-template-columns:1fr}.agrid{grid-template-columns:1fr}.feat-grid{grid-template-columns:1fr}.clock-modes{grid-template-columns:1fr}}
 .game-layout{display:grid;grid-template-columns:minmax(0,1fr) 380px;gap:22px;align-items:start}
 .board-col{display:flex;flex-direction:column;gap:11px;max-width:720px;width:100%;margin:0 auto}
@@ -330,6 +334,53 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
 .toast.ok{background:#1f4f3b;border-left-color:#7fd1a9}
 .toast.err{background:#6e2a1c;border-left-color:#e07b60}
 @keyframes tin{from{opacity:0;transform:translateX(12px)}to{opacity:1;transform:none}}
+/* ---- extended options ---- */
+.opt-extra{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-top:10px;padding-top:10px;border-top:1px dashed var(--line)}
+.opt-extra .field>span{font-size:.69rem}
+.opt-extra .field input,.opt-extra .field select{min-height:33px;padding:6px 9px;font-size:.78rem}
+/* ---- thinking / activity drawer ---- */
+.think-backdrop{place-items:stretch;justify-content:flex-end;padding:0;background:rgba(16,33,26,.32);backdrop-filter:none}
+.think-drawer{width:min(540px,100vw);height:100vh;max-height:none;border-radius:20px 0 0 20px;display:flex;flex-direction:column;overflow:hidden}
+.think-drawer .modal-body{overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:9px}
+.think-drawer .think-content{max-height:26vh;min-height:64px}
+.think-meta-grid{display:grid;grid-template-columns:1fr 1fr;gap:7px}
+.think-meta-card{padding:8px 10px;border-radius:10px;background:var(--surface2);border:1px solid var(--line);min-width:0}
+.think-meta-card .tm-label{font-size:.6rem;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);font-weight:700}
+.think-meta-card .tm-value{font-size:.78rem;font-weight:700;color:var(--forest3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
+.think-status-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.think-status-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;font-size:.7rem;font-weight:700;background:var(--forest2);color:var(--ivory)}
+.think-status-pill.err{background:var(--danger)}
+.think-status-pill.warn{background:var(--warning)}
+.think-status-pill.ok{background:var(--success)}
+.think-log{display:flex;flex-direction:column;gap:4px;max-height:170px;overflow-y:auto;padding:8px;border-radius:10px;background:var(--surface2);border:1px solid var(--line)}
+.think-log:empty::before{content:"No request activity yet.";color:var(--muted);font-size:.75rem}
+.think-log-item{display:flex;gap:7px;align-items:baseline;font-size:.73rem;color:var(--ink2);line-height:1.35}
+.think-log-item .tl-time{font-family:var(--font-m);font-size:.64rem;color:var(--muted);flex:0 0 auto}
+.think-log-item.err .tl-msg{color:var(--danger);font-weight:600}
+/* ---- memory manager ---- */
+.modal.modal-wide{width:min(960px,100%);max-height:90vh;display:flex;flex-direction:column}
+.modal-wide .modal-body{overflow:hidden;display:flex;flex-direction:column;gap:11px;min-height:0;flex:1}
+.memory-toolbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.memory-toolbar input[type="search"]{flex:1 1 200px;min-width:140px;padding:8px 10px;border-radius:9px;border:1px solid var(--line2);background:#fffefb;font-size:.82rem}
+.memory-toolbar select{padding:7px 24px 7px 9px;border-radius:9px;border:1px solid var(--line2);background:#fffefb;font-size:.78rem;font-weight:600}
+.memory-layout{display:grid;grid-template-columns:320px minmax(0,1fr);gap:12px;min-height:340px;flex:1;overflow:hidden}
+.memory-list{display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:58vh;padding-right:3px}
+.memory-empty{color:var(--muted);font-size:.8rem;padding:10px 4px}
+.memory-item{display:flex;flex-direction:column;gap:2px;text-align:left;padding:9px 11px;border-radius:11px;border:1px solid var(--line);background:var(--surface);cursor:pointer;width:100%}
+.memory-item:hover{border-color:var(--brass)}
+.memory-item.active{border-color:var(--forest2);background:linear-gradient(160deg,#fffef9,#f1f5ee);box-shadow:inset 0 0 0 1px rgba(37,76,60,.25)}
+.memory-item .mi-line{font-size:.78rem;font-weight:700;color:var(--forest3);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.memory-item .mi-sub{font-size:.69rem;color:var(--muted)}
+.memory-detail{border:1px solid var(--line);border-radius:12px;background:var(--surface);padding:12px 14px;overflow-y:auto;max-height:58vh;min-width:0}
+.memory-detail h4{font-size:1rem;color:var(--forest3);margin-bottom:4px}
+.memory-detail .md-kv{display:grid;grid-template-columns:110px minmax(0,1fr);gap:4px 9px;font-size:.76rem;margin:8px 0}
+.memory-detail .md-kv dt{color:var(--muted);font-weight:600}
+.memory-detail .md-kv dd{margin:0;color:var(--ink2);word-break:break-word}
+.memory-detail .md-block{margin-top:10px;font-size:.76rem;color:var(--ink2)}
+.memory-detail .md-block pre{white-space:pre-wrap;word-break:break-word;font-family:var(--font-m);font-size:.71rem;background:var(--surface2);border:1px solid var(--line);border-radius:9px;padding:8px 10px;margin:4px 0 0;max-height:150px;overflow:auto}
+.memory-detail .md-actions{display:flex;gap:7px;flex-wrap:wrap;margin-top:12px}
+.memory-privacy{font-size:.7rem;color:var(--muted)}
+@media(max-width:760px){.memory-layout{grid-template-columns:1fr}.memory-list{max-height:190px}.memory-detail{max-height:38vh}}
 @media(max-width:1020px){.game-layout{grid-template-columns:1fr}.board-col{max-width:700px}.side{max-width:700px;margin:0 auto;width:100%}.fgrid{grid-template-columns:1fr 1fr}.run-grid{grid-template-columns:1fr}}
 @media(max-width:680px){main{padding:18px 14px 36px}.topbar{padding:10px 14px}.fgrid{grid-template-columns:1fr}.board-shell{padding:8px;border-radius:14px}.pname{font-size:.85rem}.pstrip{padding:8px 10px}.hero h1{font-size:1.85rem}}
 </style>
@@ -360,6 +411,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
     <a href="#play">Play demo</a>
     <a href="#features">Features</a>
     <a href="#run">Run full app</a>
+    <button class="btn btn-ghost btn-sm" id="btn-open-memory-top" type="button">🗂 Match Memory</button>
     <a class="btn btn-ghost btn-sm" href="https://github.com/boss-defender/Chess_For_Agent" target="_blank" rel="noopener">GitHub ↗</a>
   </nav>
 </header>
@@ -381,7 +433,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
       <span class="chip">Ollama · LM Studio · Colab T4 · Token Harbor · OpenRouter</span>
     </div>
     <div class="notice" id="server-notice">
-      <strong>Static preview.</strong> The board below is a real, rules-strict offline chess demo. To play against real AI models (AI vs AI or Human vs AI with clocks, undo and stats), run the local Python backend — <a href="#run">see instructions</a>.
+      <strong>Static single-file app.</strong> Direct-browser AI matches (AI vs AI or Human vs AI) work without any backend when your provider allows browser CORS — the offline demo below needs no network. Some providers block browser calls or need a local proxy; run the Python backend for server-side proxying and persistence — <a href="#run">see instructions</a>.
     </div>
   </section>
 
@@ -438,6 +490,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
               <div class="agrid">
                 <label class="field"><span>Temperature</span><input class="f-temp" type="number" step="0.1" min="0" max="2" placeholder="provider default"></label>
                 <label class="field"><span>Max tokens</span><input class="f-maxtok" type="number" step="1" min="1" placeholder="provider default"></label>
+                <label class="field"><span>Request timeout (s)</span><input class="f-timeout" type="number" step="1" min="5" max="3600" placeholder="120"></label>
                 <label class="field"><span>Manual reasoning levels</span><input class="f-manual" type="text" placeholder="e.g. low, medium, high"></label>
                 <label class="field"><span>Manual parameter</span>
                   <select class="f-manual-param">
@@ -503,6 +556,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
               <div class="agrid">
                 <label class="field"><span>Temperature</span><input class="f-temp" type="number" step="0.1" min="0" max="2" placeholder="provider default"></label>
                 <label class="field"><span>Max tokens</span><input class="f-maxtok" type="number" step="1" min="1" placeholder="provider default"></label>
+                <label class="field"><span>Request timeout (s)</span><input class="f-timeout" type="number" step="1" min="5" max="3600" placeholder="120"></label>
                 <label class="field"><span>Manual reasoning levels</span><input class="f-manual" type="text" placeholder="e.g. low, medium, high"></label>
                 <label class="field"><span>Manual parameter</span>
                   <select class="f-manual-param">
@@ -540,7 +594,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
           </div>
           <div class="clock-modes" id="setup-clock-modes" role="radiogroup" aria-label="Time control mode">
             <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="1" checked><div><strong>Unlimited</strong><span>Total ∞ · Move ∞</span><small>No deadlines; stall detection only.</small></div></label>
-            <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="2"><div><strong>Move clock</strong><span>Total ∞ · Move limited</span><small>Timeout loses on time.</small></div></label>
+            <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="2"><div><strong>Move clock</strong><span>Total ∞ · Move limited</span><small>Move-time expiry skips that turn — never ends the match.</small></div></label>
             <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="3"><div><strong>Match clock</strong><span>Total limited · Move ∞</span><small>Most captured pieces wins at time.</small></div></label>
             <label class="clock-mode"><input type="radio" name="setup-clock-mode" value="4"><div><strong>Full timer</strong><span>Total + Move limited</span><small>Move limit ≤ ¼ of total time.</small></div></label>
           </div>
@@ -557,20 +611,45 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
         <div>
           <div class="opt-title">Selectable features &amp; options</div>
           <div class="feat-grid" id="feature-grid">
-            <label class="feat"><input type="checkbox" data-feature="comments" checked><span>Show model comments</span></label>
+            <label class="feat"><input type="checkbox" data-feature="comments" checked><span>Move comments (AI explanations)</span></label>
+            <label class="feat"><input type="checkbox" data-feature="ai_commentary" checked><span>AI table talk (optional, ≤10 words)</span></label>
+            <label class="feat"><input type="checkbox" data-feature="thinking_display" checked><span>Thinking / activity panel</span></label>
+            <label class="feat"><input type="checkbox" data-feature="post_game_reviews" checked><span>Post-game AI reviews</span></label>
+            <label class="feat"><input type="checkbox" data-feature="previous_match_memory" checked><span>Previous-match context</span></label>
             <label class="feat"><input type="checkbox" data-feature="feed" checked><span>Live event feed</span></label>
             <label class="feat"><input type="checkbox" data-feature="stats" checked><span>Evaluation statistics</span></label>
             <label class="feat"><input type="checkbox" data-feature="stream" checked><span>Stream model responses</span></label>
             <label class="feat"><input type="checkbox" data-feature="stall" checked><span>Stall detection</span></label>
+            <label class="feat"><input type="checkbox" data-feature="time_warnings" checked><span>Time warnings</span></label>
             <label class="feat"><input type="checkbox" data-feature="undo" checked><span>Human undo (Human vs AI)</span></label>
             <label class="feat"><input type="checkbox" data-feature="retry" checked><span>Auto-retry rejected moves</span></label>
+            <label class="feat"><input type="checkbox" data-feature="animations" checked><span>Result &amp; comment animations</span></label>
+            <label class="feat"><input type="checkbox" data-feature="sound" checked><span>Sound effects</span></label>
             <label class="feat"><input type="checkbox" data-feature="confirm" checked><span>Confirm destructive actions</span></label>
+          </div>
+          <div class="opt-extra">
+            <label class="field"><span>Memory scope</span>
+              <select id="opt-memory-scope" aria-label="Match memory scope">
+                <option value="shared">Shared across AI configurations</option>
+                <option value="isolated">Separate per model/provider identity</option>
+              </select>
+            </label>
+            <label class="field"><span>Memory context budget (chars)</span>
+              <input id="opt-memory-budget" type="number" min="500" max="60000" step="500" value="7000">
+            </label>
+            <label class="field"><span>Provider retries</span>
+              <input id="opt-provider-retries" type="number" min="0" max="10" step="1" value="2">
+            </label>
+            <label class="field"><span>Illegal / invalid move retries</span>
+              <input id="opt-invalid-retries" type="number" min="0" max="10" step="1" value="3">
+            </label>
           </div>
           <div class="setup-actions">
             <button class="btn btn-primary btn-sm" id="btn-start-match" type="button">Start AI Match ▶</button>
             <button class="btn btn-ghost btn-sm" id="btn-save-config" type="button">Save configuration</button>
             <button class="btn btn-ghost btn-sm" id="btn-copy-config" type="button">Copy config JSON</button>
             <button class="btn btn-ghost btn-sm" id="btn-reset-config" type="button">Reset</button>
+            <button class="btn btn-ghost btn-sm" id="btn-open-memory" type="button">🗂 Match Memory</button>
             <button class="btn btn-ghost btn-sm" id="btn-clear-memory" type="button">Clear match memory</button>
             <span class="saved-note" id="config-status">Saved locally in this browser (no API keys stored).</span>
             <span class="saved-note" id="memory-status" style="margin-left:0"></span>
@@ -653,8 +732,8 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
             </div>
           </div>
           <div class="status-text" id="status-text" aria-live="polite">White to move.</div>
-          <div class="elapsed-line" id="demo-elapsed">Elapsed 0:00</div>
-          <div class="elapsed-line" id="live-elapsed" hidden>Elapsed 0:00 · Move 0:00</div>
+          <div class="elapsed-line" id="demo-elapsed">Match duration 0:00</div>
+          <div class="elapsed-line" id="live-elapsed" hidden>Match duration 0:00 · Move 0:00</div>
           <div class="effort-live-row" id="effort-live-row" hidden>
             <span class="effort-live-label">Reasoning effort</span>
             <select id="effort-live-side" aria-label="Which player's reasoning effort"><option value="white">White</option><option value="black">Black</option></select>
@@ -663,7 +742,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
           </div>
           <div class="thinking-row">
             <div class="thinking-box" id="thinking-box" hidden><span class="dots"><i></i><i></i><i></i></span><span id="thinking-text">Arena Bot is thinking…</span></div>
-            <button class="btn btn-ghost btn-sm" id="l-btn-think" type="button" hidden>👁 Show thinking</button>
+            <button class="btn btn-ghost btn-sm" id="l-btn-think" type="button" hidden>👁 Open Thinking / Activity</button>
           </div>
           <div class="warn-list" id="warn-list"></div>
           <div class="err-banner" id="err-banner" hidden><div id="err-text"></div><button class="btn btn-primary btn-sm" id="l-btn-retry2" type="button">Retry AI Move</button></div>
@@ -675,10 +754,10 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
           <div class="review-messages" id="review-messages" aria-live="polite"></div>
         </div>
         <div class="panel chat-panel" id="chat-panel" hidden>
-          <div class="panel-title chat-title">Table Talk <span class="chat-limit">optional · max 10 words</span></div>
+          <div class="panel-title chat-title">Table Talk <span class="chat-meta"><span class="chat-limit">optional · max 10 words</span><span id="chat-count" class="chat-count">0 / 10 words</span></span></div>
           <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
           <div class="chat-input-row">
-            <input id="chat-input" type="text" maxlength="80" placeholder="Say something… (optional, max 10 words)" autocomplete="off" aria-label="Table talk message">
+            <input id="chat-input" type="text" maxlength="200" placeholder="Say something… (optional, max 10 words)" autocomplete="off" aria-label="Table talk message">
             <button class="btn btn-primary btn-sm" id="chat-send" type="button">Send</button>
           </div>
           <div class="chat-error" id="chat-error"></div>
@@ -709,7 +788,7 @@ footer a{color:var(--forest2);font-weight:600;text-decoration:none}
       <div class="fcard"><div class="ico">⏱</div><h3>Four clock modes</h3><p>Unlimited; per-move clock; shared match clock (most captured pieces wins at expiry); or both with the move limit capped at ¼ of total time. Dynamic warnings scale with the limit.</p></div>
       <div class="fcard"><div class="ico">⟳</div><h3>Change rules mid-game</h3><p>Switch modes or adjust limits while a match runs. Elapsed total time is preserved, both AI players are notified in their next context, and an in-flight request is cancelled and resubmitted.</p></div>
       <div class="fcard"><div class="ico">↶</div><h3>Human-only undo</h3><p>In Human vs AI you can undo your moves repeatedly — even while the AI is thinking. Undo restores a genuine previous position, never refunds match time, and is impossible in AI vs AI.</p></div>
-      <div class="fcard"><div class="ico">🛡</div><h3>Anti-cheat by design</h3><p>Models only propose a move string. The engine validates it, rejects illegal or wrong-color moves, logs suspicious fields, blocks control actions server-side and redacts API keys everywhere.</p></div>
+      <div class="fcard"><div class="ico">🛡</div><h3>Anti-cheat by design</h3><p>Models only propose a move string. The engine validates strict UCI, rejects illegal or wrong-color moves, logs suspicious fields and attempts, and redacts API keys. This static browser edition has no server authority: its JavaScript is inspectable and provider calls go directly from your browser. For enforced HTTP move-only channels, hash-chained audit logs and tamper detection, run the Python backend.</p></div>
     </div>
   </section>
 
@@ -754,6 +833,8 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         </div>
         <h3 style="margin-top:16px;font-size:1rem">Google Colab (T4 GPU)</h3>
         <p class="hint small">Start a Colab notebook that runs <span class="mono">llama-server</span> behind a Cloudflare quick tunnel, copy the <span class="mono">https://….trycloudflare.com</span> URL, paste it into the <strong>Google Colab / llama-server URL</strong> provider and press <strong>Test connection</strong>. Model name, context window and reasoning tiers are read from <span class="mono">/props</span> automatically.</p>
+        <h3 style="margin-top:16px;font-size:1rem">Static browser edition — honest security note</h3>
+        <p class="hint small">This single-file page calls providers directly from your browser. Its HTML/CSS/JavaScript source is visible to anyone who opens it, and browser memory cannot be fully protected from a user with developer tools; API keys are never written to localStorage/config snapshots but remain in page memory for the session. The page enforces strict UCI validation, legal-move membership, FEN-change checks and logs suspicious AI fields locally, but real authority boundaries (single <span class="mono">/api/move</span> channel, 403 <span class="mono">CHEAT_ATTEMPT</span> audit, hash-chained <span class="mono">logs/move_audit.jsonl</span>, tamper halt/alert) require the Python backend.</p>
         <h3 style="margin-top:16px;font-size:1rem">Hosted preview (GitHub Pages)</h3>
         <p class="hint small">This page is served at:<br>
           <a href="https://boss-defender.github.io/Chess_For_Agent/" target="_blank" rel="noopener">boss-defender.github.io/Chess_For_Agent/</a><br>
@@ -807,6 +888,9 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         <label class="field"><span>Reasoning effort <em id="swap-effort-hint">levels update after testing</em></span>
           <select id="swap-effort"></select>
         </label>
+        <label class="field"><span>Request timeout (s)</span>
+          <input id="swap-timeout" type="number" step="1" min="5" max="3600" value="120">
+        </label>
         <div id="swap-result" class="test-result" hidden></div>
       </div>
       <div class="clock-hint" id="swap-error" style="color:var(--danger);font-weight:600"></div>
@@ -818,12 +902,25 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   </div>
 </div>
 
-<div id="think-modal" class="modal-backdrop" hidden>
-  <div class="modal" role="dialog" aria-modal="true" aria-labelledby="think-title">
-    <div class="modal-head"><h3 id="think-title">Model thinking</h3><button class="modal-close" id="think-close" type="button" aria-label="Close">✕</button></div>
+<div id="think-modal" class="modal-backdrop think-backdrop" hidden>
+  <div class="modal think-drawer" role="dialog" aria-modal="true" aria-labelledby="think-title">
+    <div class="modal-head"><h3 id="think-title">Thinking / Activity</h3><button class="modal-close" id="think-close" type="button" aria-label="Close">✕</button></div>
     <div class="modal-body">
-      <p class="hint small" id="think-note">Live stream while the model thinks. Providers that hide hidden reasoning expose only visible response text; reasoning tokens appear here whenever the provider streams them (e.g. reasoning_content / thinking).</p>
-      <div class="think-label">Reasoning stream</div>
+      <div class="think-status-row">
+        <span class="think-status-pill" id="think-status">Idle</span>
+        <span class="hint small" id="think-note">Reasoning appears only when the provider actually exposes it. Otherwise you see the real streamed output and request state — nothing is fabricated.</span>
+      </div>
+      <div class="think-meta-grid">
+        <div class="think-meta-card"><div class="tm-label">Player / model</div><div class="tm-value" id="think-meta-model">—</div></div>
+        <div class="think-meta-card"><div class="tm-label">Request stage</div><div class="tm-value" id="think-meta-stage">—</div></div>
+        <div class="think-meta-card"><div class="tm-label">Time thinking</div><div class="tm-value" id="think-meta-elapsed">—</div></div>
+        <div class="think-meta-card"><div class="tm-label">First-token latency</div><div class="tm-value" id="think-meta-ttft">—</div></div>
+        <div class="think-meta-card"><div class="tm-label">Tokens (prompt / completion)</div><div class="tm-value" id="think-meta-tokens">—</div></div>
+        <div class="think-meta-card"><div class="tm-label">Streaming / attempt</div><div class="tm-value" id="think-meta-stream">—</div></div>
+      </div>
+      <div class="think-label">Request &amp; retry activity</div>
+      <div class="think-log" id="think-log"></div>
+      <div class="think-label">Provider-exposed reasoning stream</div>
       <pre class="think-content" id="think-reasoning"></pre>
       <div class="think-label">Visible response stream</div>
       <pre class="think-content" id="think-response"></pre>
@@ -835,7 +932,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="clock-modal-title">
     <div class="modal-head"><h3 id="clock-modal-title">Change Clock &amp; Rules</h3><button class="modal-close" id="clock-modal-close" type="button" aria-label="Close">✕</button></div>
     <div class="modal-body">
-      <p class="hint small">Elapsed total match time is preserved. Both AI players are notified in their next context, and an in-flight request is cancelled and resubmitted. The move clock restarts for the current turn only when you change the move limit.</p>
+      <p class="hint small">Elapsed total match time and current-turn move time are preserved. Both AI players are notified in their next context, and an in-flight request is cancelled and resubmitted. A new limit below the time already elapsed applies immediately (total time ends the match; move time skips the turn).</p>
       <div class="clock-modes" id="live-clock-modes" role="radiogroup" aria-label="Live clock mode">
         <label class="clock-mode"><input type="radio" name="live-clock-mode" value="1"><div><strong>Unlimited</strong><span>Total ∞ · Move ∞</span></div></label>
         <label class="clock-mode"><input type="radio" name="live-clock-mode" value="2"><div><strong>Move clock</strong><span>Total ∞ · Move limited</span></div></label>
@@ -864,6 +961,35 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   <div class="modal" role="dialog" aria-modal="true" aria-labelledby="promo-title">
     <div class="modal-head"><h3 id="promo-title">Promote pawn to…</h3><button class="modal-close" id="promo-close" type="button" aria-label="Close">✕</button></div>
     <div class="modal-body"><div class="promo-opts" id="promo-opts"></div></div>
+  </div>
+</div>
+<div id="memory-modal" class="modal-backdrop" hidden>
+  <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="memory-title">
+    <div class="modal-head"><h3 id="memory-title">🗂 Match Memory</h3><button class="modal-close" id="memory-close" type="button" aria-label="Close">✕</button></div>
+    <div class="modal-body">
+      <div class="memory-toolbar">
+        <input id="memory-search" type="search" placeholder="Search matches, models, providers, moves, reviews…" aria-label="Search match memory">
+        <select id="memory-filter-result" aria-label="Filter by result">
+          <option value="">All results</option>
+          <option value="white">White won</option>
+          <option value="black">Black won</option>
+          <option value="draw">Draw</option>
+        </select>
+        <select id="memory-filter-mode" aria-label="Filter by game mode">
+          <option value="">All modes</option>
+          <option value="ai_vs_ai">AI vs AI</option>
+          <option value="human_vs_ai">Human vs AI</option>
+        </select>
+        <button class="btn btn-ghost btn-sm" id="memory-export" type="button">Export JSON</button>
+        <button class="btn btn-ghost btn-sm" id="memory-clear" type="button">Clear all</button>
+      </div>
+      <div class="hint small" id="memory-summary">No saved matches yet.</div>
+      <div class="memory-layout">
+        <div class="memory-list" id="memory-list"></div>
+        <div class="memory-detail" id="memory-detail"></div>
+      </div>
+      <div class="memory-privacy">Match memory is prompt context stored in this browser (localStorage) — it is supplied to future AI prompts, not model training or fine-tuning. API keys are never stored.</div>
+    </div>
   </div>
 </div>
 <div class="toasts" id="toasts" aria-live="polite"></div>
@@ -1106,6 +1232,15 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     np.turn = us === 'w' ? 'b' : 'w';
     return np;
   }
+  /* Move-time timeout turn skip: flips the side to move and clears the
+     en-passant square; pieces, castling, halfmove/fullmove, captures and
+     history are untouched. */
+  function skipTurnPos(pos) {
+    const np = clonePos(pos);
+    np.turn = pos.turn === 'w' ? 'b' : 'w';
+    np.ep = -1;
+    return np;
+  }
   function legalMoves(pos) {
     const out = [];
     const pseudo = generatePseudo(pos);
@@ -1125,6 +1260,19 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       if (m.from === from && m.to === to && (m.promotion || null) === (promo || null)) return m;
     }
     return null;
+  }
+  /* Strict AI/human commit validator: exact UCI regex -> legal move lookup ->
+     FEN must actually change. Board mutation happens only in applyMove. */
+  const STRICT_UCI_RE = /^[a-h][1-8][a-h][1-8][qrbn]?$/;
+  function strictValidateUci(pos, uci) {
+    const text = String(uci === null || uci === undefined ? '' : uci).trim().toLowerCase();
+    if (!STRICT_UCI_RE.test(text)) return { ok: false, error: 'invalid format: expected strict UCI like e2e4', errorKind: 'bad_format' };
+    const move = moveFromUci(pos, text);
+    if (!move) return { ok: false, error: 'illegal move ' + text + ': not a legal move in the current position', errorKind: 'illegal' };
+    const before = toFen(pos);
+    const after = toFen(makeMove(pos, move));
+    if (after === before) return { ok: false, error: 'move did not change the position', errorKind: 'illegal' };
+    return { ok: true, move, uci: moveToUci(move) };
   }
   function moveToSan(pos, move) {
     const us = pos.turn;
@@ -1317,17 +1465,53 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     custom: { base: '', urlLabel: 'Base URL', urlPlaceholder: 'https://your-endpoint/v1', modelPlaceholder: 'model id', levels: ['off', 'minimal', 'low', 'medium', 'high', 'xhigh', 'max'], models: [], keyHint: 'optional — depends on endpoint' }
   };
   const EFFORT_LABELS = { auto: 'Auto (provider default)', off: 'Off (disable thinking)', minimal: 'Minimal', low: 'Low', medium: 'Medium', high: 'High', xhigh: 'Extra High', max: 'Max' };
-  const FEATURE_KEYS = ['comments', 'feed', 'stats', 'stream', 'stall', 'undo', 'retry', 'confirm'];
+  const FEATURE_KEYS = ['comments', 'ai_commentary', 'thinking_display', 'post_game_reviews', 'previous_match_memory', 'feed', 'stats', 'stream', 'stall', 'time_warnings', 'undo', 'retry', 'animations', 'sound', 'confirm'];
+  const BOOL_FEATURES = FEATURE_KEYS.filter(k => k !== 'comments' && k !== 'feed' && k !== 'stats' && k !== 'stream' && k !== 'stall' && k !== 'undo' && k !== 'retry' && k !== 'confirm');
   function defaultSetupState() {
+    const features = {};
+    for (const k of FEATURE_KEYS) features[k] = true;
     return {
-      white: { kind: 'ai', provider: 'tokenharbor', base_url: 'https://tokenharbor.ai/v1', model: '', reasoning_effort: 'auto', temperature: '', max_tokens: '', manual_levels: '', manual_param: '' },
-      black: { kind: 'ai', provider: 'colab', base_url: '', model: '', reasoning_effort: 'auto', temperature: '', max_tokens: '', manual_levels: '', manual_param: '' },
+      white: { kind: 'ai', provider: 'tokenharbor', base_url: 'https://tokenharbor.ai/v1', model: '', reasoning_effort: 'auto', temperature: '', max_tokens: '', timeout_s: '120', manual_levels: '', manual_param: '' },
+      black: { kind: 'ai', provider: 'colab', base_url: '', model: '', reasoning_effort: 'auto', temperature: '', max_tokens: '', timeout_s: '120', manual_levels: '', manual_param: '' },
       clock: { mode: 1, totalValue: 30, totalUnit: 60, moveValue: 60, moveUnit: 1 },
-      features: { comments: true, feed: true, stats: true, stream: true, stall: true, undo: true, retry: true, confirm: true }
+      features,
+      options: { memory_scope: 'shared', memory_budget_chars: 7000, provider_retries: 2, invalid_retries: 3 }
     };
   }
   const setupState = defaultSetupState();
   let setupElsMap = null;
+  function optEnabled(k) { return setupState.features[k] !== false; }
+  function optNum(k, def, min, max) {
+    let n = Number(setupState.options && setupState.options[k]);
+    if (!Number.isFinite(n)) n = def;
+    if (Number.isFinite(min)) n = Math.max(min, n);
+    if (Number.isFinite(max)) n = Math.min(max, n);
+    return n;
+  }
+  function applyFeatureClasses() {
+    document.body.classList.toggle('animations-off', !optEnabled('animations'));
+  }
+  function confirmAction(msg) {
+    if (!optEnabled('confirm')) return true;
+    return window.confirm(msg);
+  }
+  function isValidHttpUrl(u) {
+    try { const p = new URL(u); return p.protocol === 'http:' || p.protocol === 'https:'; } catch (e) { return false; }
+  }
+  function validatePlayerConfig(side, cfg) {
+    const label = side === 'white' ? 'White' : 'Black';
+    if (!cfg || cfg.kind !== 'ai') return '';
+    if (cfg.provider === 'colab' && !cfg.base_url) return label + ': paste the Google Colab tunnel URL.';
+    if (cfg.provider === 'custom' && !cfg.base_url) return label + ': enter the Base URL.';
+    if (cfg.provider === 'tokenharbor' && !cfg.api_key) return label + ': API key is required for Token Harbor.';
+    if (cfg.provider === 'openrouter' && !cfg.api_key) return label + ': API key is required for OpenRouter.';
+    if (cfg.base_url && !isValidHttpUrl(cfg.base_url)) return label + ': Base URL must be a valid http(s) URL.';
+    if (cfg.provider !== 'colab' && !cfg.model) return label + ': enter a model id (or click Test connection to discover models).';
+    if (cfg.temperature !== null && cfg.temperature !== undefined && (!Number.isFinite(cfg.temperature) || cfg.temperature < 0 || cfg.temperature > 2)) return label + ': temperature must be between 0 and 2.';
+    if (cfg.max_tokens !== null && cfg.max_tokens !== undefined && (!Number.isInteger(cfg.max_tokens) || cfg.max_tokens < 1)) return label + ': max tokens must be a positive whole number.';
+    if (cfg.timeout_s !== null && cfg.timeout_s !== undefined && (!Number.isFinite(cfg.timeout_s) || cfg.timeout_s < 5 || cfg.timeout_s > 3600)) return label + ': request timeout must be between 5 and 3600 seconds.';
+    return '';
+  }
 
   function setupEls(side) {
     const root = $('setup-' + side);
@@ -1349,6 +1533,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       result: root.querySelector('.test-result'),
       temp: root.querySelector('.f-temp'),
       maxtok: root.querySelector('.f-maxtok'),
+      timeout: root.querySelector('.f-timeout'),
       manual: root.querySelector('.f-manual'),
       manualParam: root.querySelector('.f-manual-param')
     };
@@ -1463,7 +1648,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     }
     if (valid) {
       if (mode === 1) message = 'No deadlines. Stall detection surfaces slow requests without forfeiting.';
-      else if (mode === 2) message = 'Each move gets ' + fmtSetupSec(move) + ' with dynamic warnings; timeout loses on time.';
+      else if (mode === 2) message = 'Each move gets ' + fmtSetupSec(move) + ' with dynamic warnings; expiry skips that turn (no winner declared).';
       else if (mode === 3) message = 'Match ends after ' + fmtSetupSec(total) + '; most captured pieces wins (tie = draw).';
       else message = 'Total ' + fmtSetupSec(total) + ' · move ' + fmtSetupSec(move) + ' · max move time ' + fmtSetupSec(total / 4) + '.';
     }
@@ -1484,6 +1669,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         reasoning_effort: p.reasoning_effort,
         temperature: p.temperature === '' ? null : Number(p.temperature),
         max_tokens: p.max_tokens === '' ? null : Number(p.max_tokens),
+        timeout_s: p.timeout_s === '' || p.timeout_s === null || p.timeout_s === undefined ? 120 : Number(p.timeout_s),
         manual_reasoning_levels: p.manual_levels ? p.manual_levels.split(',').map(s => s.trim()).filter(Boolean) : null,
         manual_reasoning_parameter: p.manual_param || null
       };
@@ -1495,21 +1681,25 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       white: player('white'),
       black: player('black'),
       clock: { mode: clock.mode, total_limit: clock.total_limit, move_limit: clock.move_limit, valid: clock.valid },
-      features: Object.assign({}, setupState.features)
+      features: Object.assign({}, setupState.features),
+      options: Object.assign({}, setupState.options, { memory_budget_chars: optNum('memory_budget_chars', 7000, 500, 60000), provider_retries: optNum('provider_retries', 2, 0, 10), invalid_retries: optNum('invalid_retries', 3, 0, 10) })
     };
   }
   function saveSetup() {
+    applyFeatureClasses();
     try {
       const data = serializeSetup();
       localStorage.setItem(STORAGE_KEY, JSON.stringify({
         white: data.white,
         black: data.black,
         clock: { mode: setupState.clock.mode, totalValue: setupState.clock.totalValue, totalUnit: setupState.clock.totalUnit, moveValue: setupState.clock.moveValue, moveUnit: setupState.clock.moveUnit },
-        features: data.features
+        features: data.features,
+        options: data.options
       }));
     } catch (e) { /* storage unavailable (private mode / file://) — keep in memory */ }
     const note = $('config-status');
     if (note) { note.textContent = 'Saved locally in this browser (no API keys stored).'; note.className = 'saved-note ok'; }
+    updateMemoryStatus();
   }
   function loadSetup() {
     try {
@@ -1527,6 +1717,8 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         if (typeof p.reasoning_effort === 'string') st.reasoning_effort = p.reasoning_effort;
         if (p.temperature !== undefined && p.temperature !== null) st.temperature = String(p.temperature);
         if (p.max_tokens !== undefined && p.max_tokens !== null) st.max_tokens = String(p.max_tokens);
+        if (p.timeout_s !== undefined && p.timeout_s !== null) st.timeout_s = String(p.timeout_s);
+        else if (p.generation_timeout_s !== undefined && p.generation_timeout_s !== null) st.timeout_s = String(p.generation_timeout_s);
         if (Array.isArray(p.manual_reasoning_levels)) st.manual_levels = p.manual_reasoning_levels.join(', ');
         if (typeof p.manual_reasoning_parameter === 'string') st.manual_param = p.manual_reasoning_parameter;
       }
@@ -1540,6 +1732,13 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       }
       if (data.features && typeof data.features === 'object') {
         for (const k of FEATURE_KEYS) if (typeof data.features[k] === 'boolean') setupState.features[k] = data.features[k];
+      }
+      if (data.options && typeof data.options === 'object') {
+        const o = data.options;
+        if (o.memory_scope === 'shared' || o.memory_scope === 'isolated') setupState.options.memory_scope = o.memory_scope;
+        if (Number.isFinite(Number(o.memory_budget_chars))) setupState.options.memory_budget_chars = Math.max(500, Math.min(60000, Math.round(Number(o.memory_budget_chars))));
+        if (Number.isFinite(Number(o.provider_retries))) setupState.options.provider_retries = Math.max(0, Math.min(10, Math.round(Number(o.provider_retries))));
+        if (Number.isFinite(Number(o.invalid_retries))) setupState.options.invalid_retries = Math.max(0, Math.min(10, Math.round(Number(o.invalid_retries))));
       }
     } catch (e) { /* corrupt/unavailable storage — keep defaults */ }
   }
@@ -1557,6 +1756,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       e.keyHint.textContent = meta.keyHint;
       e.temp.value = st.temperature;
       e.maxtok.value = st.max_tokens;
+      e.timeout.value = st.timeout_s;
       e.manual.value = st.manual_levels;
       e.manualParam.value = st.manual_param || '';
       fillSetupEffort(side);
@@ -1577,6 +1777,11 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       const cb = document.querySelector('input[data-feature="' + k + '"]');
       if (cb) cb.checked = !!setupState.features[k];
     }
+    if ($('opt-memory-scope')) $('opt-memory-scope').value = setupState.options.memory_scope;
+    if ($('opt-memory-budget')) $('opt-memory-budget').value = setupState.options.memory_budget_chars;
+    if ($('opt-provider-retries')) $('opt-provider-retries').value = setupState.options.provider_retries;
+    if ($('opt-invalid-retries')) $('opt-invalid-retries').value = setupState.options.invalid_retries;
+    applyFeatureClasses();
     syncGameMode();
     readSetupClock();
   }
@@ -1588,14 +1793,16 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       e.base.value = '';
       e.model.value = '';
       e.key.value = '';
-      e.temp.value = '';
-      e.maxtok.value = '';
+      e.temp.value = d[side].temperature;
+      e.maxtok.value = d[side].max_tokens;
+      e.timeout.value = d[side].timeout_s;
       e.manual.value = '';
       e.manualParam.value = '';
       e.result.hidden = true;
     }
     Object.assign(setupState.clock, d.clock);
     Object.assign(setupState.features, d.features);
+    Object.assign(setupState.options, d.options);
     renderSetup();
     saveSetup();
   }
@@ -1643,6 +1850,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       st.provider = e.provider.value;
       st.model = '';
       e.model.value = '';
+      e.key.value = '';
       st.reasoning_effort = 'auto';
       applySetupProvider(side, true);
       saveSetup();
@@ -1653,6 +1861,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     e.effort.addEventListener('change', () => { st.reasoning_effort = e.effort.value; saveSetup(); });
     e.temp.addEventListener('input', () => { st.temperature = e.temp.value; saveSetup(); });
     e.maxtok.addEventListener('input', () => { st.max_tokens = e.maxtok.value; saveSetup(); });
+    e.timeout.addEventListener('input', () => { st.timeout_s = e.timeout.value; saveSetup(); });
     e.manual.addEventListener('input', () => { st.manual_levels = e.manual.value; saveSetup(); });
     e.manualParam.addEventListener('change', () => { st.manual_param = e.manualParam.value; saveSetup(); });
     e.test.addEventListener('click', () => testSetupConnection(side));
@@ -1667,17 +1876,29 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     $('game-mode-select').addEventListener('change', applyGameModeSelection);
     document.querySelectorAll('#feature-grid input[data-feature]').forEach(cb => cb.addEventListener('change', () => {
       setupState.features[cb.dataset.feature] = cb.checked;
+      if (cb.dataset.feature === 'thinking_display' && !cb.checked && thinkModalOpen()) closeThinkModal();
+      if (cb.dataset.feature === 'feed' && !cb.checked && match.activeTab === 'feed') match.activeTab = 'moves';
+      if (cb.dataset.feature === 'stats' && !cb.checked && match.activeTab === 'stats') match.activeTab = 'moves';
       saveSetup();
+      if (match.active) { updateLiveUI(); renderAll(); }
     }));
+    $('opt-memory-scope').addEventListener('change', (ev) => { setupState.options.memory_scope = ev.target.value === 'isolated' ? 'isolated' : 'shared'; saveSetup(); });
+    $('opt-memory-budget').addEventListener('input', (ev) => { const n = Number(ev.target.value); if (Number.isFinite(n)) setupState.options.memory_budget_chars = Math.max(500, Math.min(60000, Math.round(n))); saveSetup(); });
+    $('opt-provider-retries').addEventListener('input', (ev) => { const n = Number(ev.target.value); if (Number.isFinite(n)) setupState.options.provider_retries = Math.max(0, Math.min(10, Math.round(n))); saveSetup(); });
+    $('opt-invalid-retries').addEventListener('input', (ev) => { const n = Number(ev.target.value); if (Number.isFinite(n)) setupState.options.invalid_retries = Math.max(0, Math.min(10, Math.round(n))); saveSetup(); });
     $('btn-save-config').addEventListener('click', () => { saveSetup(); toast('Configuration saved in this browser (API keys not stored).', 'ok'); });
     $('btn-copy-config').addEventListener('click', () => copyText(JSON.stringify(serializeSetup(), null, 2), 'Configuration JSON copied.'));
-    $('btn-reset-config').addEventListener('click', () => { try { localStorage.removeItem(STORAGE_KEY); } catch (e) {} resetSetupDefaults(); toast('Configuration reset to defaults.', 'ok'); });
+    $('btn-reset-config').addEventListener('click', () => { if (!confirmAction('Reset configuration to defaults? Saved match memory is kept.')) return; try { localStorage.removeItem(STORAGE_KEY); } catch (e) {} resetSetupDefaults(); toast('Configuration reset to defaults.', 'ok'); });
+    $('btn-open-memory').addEventListener('click', openMemoryModal);
+    $('btn-open-memory-top').addEventListener('click', openMemoryModal);
     $('btn-clear-memory').addEventListener('click', () => {
       if (!loadMatchMemory().length) { toast('No previous match memory to clear.', ''); return; }
-      if (!window.confirm('Clear all remembered previous match summaries? AI models will no longer see them in future games.')) return;
+      if (!confirmAction('Clear all remembered match records? AI models will no longer see them in future games.')) return;
       saveMatchMemory([]);
+      if (!$('memory-modal').hidden) renderMemoryModal();
       toast('Match memory cleared.', 'ok');
     });
+    bindMemoryModal();
     updateMemoryStatus();
     renderSetup();
   }
@@ -1838,6 +2059,19 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       const humanLive = match.active && match.black.kind === 'human';
       setBadge('black-badge', humanLive ? 'Your move' : 'To move', ''); setBadge('white-badge', '', '');
     }
+    if (match.active) {
+      const addTimeoutBadge = (id, key) => {
+        const n = (match.timeoutCount && match.timeoutCount[key]) || 0;
+        if (!n) return;
+        const el = $(id);
+        const base = el.hidden ? '' : el.textContent;
+        el.hidden = false;
+        el.textContent = (base ? base + ' · ' : '') + '⏱ ' + n;
+        if (!base) el.className = 'pbadge';
+      };
+      addTimeoutBadge('white-badge', 'w');
+      addTimeoutBadge('black-badge', 'b');
+    }
   }
 
   function renderStatus() {
@@ -1847,7 +2081,8 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       if (match.finished) {
         pill.textContent = 'Game over';
         status.textContent = match.result ? match.result.text : outcomeText(game.over);
-        const rb = $('result-banner'); rb.hidden = false; rb.textContent = match.result ? match.result.text : '';
+        const rb = $('result-banner'); rb.hidden = false;
+        rb.textContent = (match.result ? match.result.text : '') + ' · ' + timeoutLine();
         return;
       }
       const turnName = game.pos.turn === 'w' ? 'White' : 'Black';
@@ -1883,7 +2118,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (!h.length) {
       const e = document.createElement('div');
       e.className = 'mempty';
-      e.textContent = 'No moves yet. White to move.';
+      e.textContent = 'No moves yet.' + (match.active ? ' ' + sideTitleByChar(match.activeSide) + ' to move.' : ' White to move.');
       list.appendChild(e);
       return;
     }
@@ -1921,8 +2156,8 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       $('l-btn-pause').disabled = match.finished;
       const humanVsAi = match.white.kind === 'human' || match.black.kind === 'human';
       const humanSide = match.white.kind === 'human' ? 'w' : 'b';
-      $('l-btn-undo').hidden = !humanVsAi;
-      $('l-btn-undo').disabled = !humanVsAi || !game.history.some(r => r.by === humanSide);
+      $('l-btn-undo').hidden = !humanVsAi || !optEnabled('undo');
+      $('l-btn-undo').disabled = !humanVsAi || !optEnabled('undo') || !game.history.some(r => r.by === humanSide);
       $('l-btn-resign').hidden = !humanVsAi || match.finished;
       $('l-btn-retry').hidden = !(match.errorState && isAiSideChar(match.activeSide) && !match.aiRunning && !match.finished);
       $('l-btn-swap').hidden = !(match.white && match.black && ((match.white.kind === 'ai') || (match.black.kind === 'ai')) && !match.finished);
@@ -1953,21 +2188,39 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   }
 
   function applyMove(move) {
+    // Single authoritative commit path: strict UCI -> legal membership -> FEN
+    // change check. No board mutation occurs outside this function.
+    const uci = moveToUci(move);
+    const strict = strictValidateUci(game.pos, uci);
+    if (!strict.ok || !strict.move) return false;
+    move = strict.move;
     const before = game.pos;
     const san = moveToSan(before, move);
     const captured = move.ep ? (before.turn === 'w' ? 'p' : 'P') : (before.board[move.to] || null);
     const after = makeMove(before, move);
+    if (toFen(after) === toFen(before)) return false;
+    const actor = match.active ? (isAiSideChar(before.turn) ? 'ai' : 'human') : 'human';
+    const rec = {
+      uci: moveToUci(move), san, captured, by: before.turn, move,
+      actor, comment: (match.active && actor === 'ai' && optEnabled('comments')) ? (match.lastComment || '') : '',
+      effort: (match.active && actor === 'ai') ? match.lastEffort : null,
+      latency_ms: (match.active && actor === 'ai') ? match.lastLatencyMs : null
+    };
     game.pos = after;
-    game.history.push({ uci: moveToUci(move), san, captured, by: before.turn, move });
+    game.history.push(rec);
     const key = posKey(after);
     game.counts.set(key, (game.counts.get(key) || 0) + 1);
     game.legal = legalMoves(after);
     game.lastMove = move;
     game.selected = null;
     if (match.active && !match.finished) {
+      match.positionLog.push({ kind: 'move', uci: rec.uci, color: sideKeyByChar(before.turn === 'w' ? 'w' : 'b'), ply: game.history.length, turnId: match.turnId, actor });
+      if (match.pendingTimeoutNotices) match.pendingTimeoutNotices[before.turn] = [];
+      playTone('move');
       liveAfterMove(before, move, after, san, captured);
       return;
     }
+    playTone('move');
     game.over = outcome(after, game.counts);
     renderAll();
     if (game.over.over) { onDemoGameOver(); return; }
@@ -2060,20 +2313,6 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     }
     if (target < 0) target = 0;
     const kept = game.history.slice(0, target);
-    const pos = initialPos();
-    const counts = new Map();
-    counts.set(posKey(pos), 1);
-    let last = null;
-    for (const rec of kept) {
-      const m = moveFromUci(pos, rec.uci);
-      if (!m) break;
-      const next = makeMove(pos, m);
-      const k = posKey(next);
-      counts.set(k, (counts.get(k) || 0) + 1);
-      last = m;
-      // update pos in loop (need let)
-    }
-    // Rebuild properly with a mutable position variable.
     let p2 = initialPos();
     const c2 = new Map();
     c2.set(posKey(p2), 1);
@@ -2181,6 +2420,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     $('effort-live-apply').addEventListener('click', applyLiveEffort);
     $('chat-send').addEventListener('click', sendHumanChat);
     $('chat-input').addEventListener('keydown', (ev) => { if (ev.key === 'Enter') { ev.preventDefault(); sendHumanChat(); } });
+    $('chat-input').addEventListener('input', updateChatCounter);
     setInterval(updateDemoElapsed, 200);
     updateDemoElapsed();
     $('btn-new').addEventListener('click', () => { resetGame(); toast('New game started.', 'ok'); });
@@ -2205,6 +2445,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         if (thinkModalOpen()) closeThinkModal();
         $('clock-modal').hidden = true;
         closeSwapModal();
+        closeMemoryModal();
       }
     });
     document.querySelectorAll('.copy-btn').forEach(btn => {
@@ -2255,7 +2496,10 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     tickTimer: null, cancelReason: null, resubmitNotice: null,
     lastLatencyMs: null, lastComment: '', lastEffort: null, lastPromptTokens: 0, lastCompletionTokens: 0,
     stallWarned: false, activeTab: 'moves', thinkingStream: null, lastThinking: null, chat: [], chatSeq: 0,
-    reviews: [], reviewSeq: 0, reviewToken: 0
+    reviews: [], reviewSeq: 0, reviewToken: 0,
+    timeoutCount: { w: 0, b: 0 }, timeoutEvents: [], positionLog: [],
+    pendingTimeoutNotices: { w: [], b: [] }, pendingReasoningNotices: { w: [], b: [] },
+    reasoningChanges: [], activityLog: [], currentActivity: null, auditLog: [], sessionLog: []
   };
   function liveNow() { return performance.now() / 1000; }
   function effNow() { const raw = liveNow(); return match.paused ? match.pausedAt - match.pausedTotal : raw - match.pausedTotal; }
@@ -2266,6 +2510,53 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   function isAiSideChar(c) { const p = c === 'w' ? match.white : match.black; return !!p && p.kind === 'ai'; }
   function livePlayerName(c) { const p = c === 'w' ? match.white : match.black; if (!p) return c === 'w' ? 'White' : 'Black'; if (p.kind === 'human') return 'Human'; return p.model || p.provider; }
   function providerLabel(provider) { const m = { ollama: 'Ollama', lmstudio: 'LM Studio', colab: 'Colab tunnel', tokenharbor: 'Token Harbor', openrouter: 'OpenRouter', custom: 'Custom endpoint' }; return m[provider] || provider; }
+  function sideTitleByChar(c) { return c === 'w' ? 'White' : 'Black'; }
+  function sideKeyByChar(c) { return c === 'w' ? 'white' : 'black'; }
+  function freshTimerLabel(sec) {
+    if (sec === null || sec === undefined) return 'unlimited';
+    return Math.abs(sec - Math.round(sec)) < 0.05 ? Math.round(sec) + 's' : Number(sec).toFixed(1) + 's';
+  }
+  function timeoutLine() {
+    const tc = match.timeoutCount || { w: 0, b: 0 };
+    return 'Timeouts: White ' + (tc.w || 0) + ' · Black ' + (tc.b || 0);
+  }
+  function addAuditRecord(entry) {
+    if (!match.auditLog) match.auditLog = [];
+    match.auditLog.push(Object.assign({ ts: Date.now(), match_id: match.matchId || null }, entry));
+    if (match.auditLog.length > 1000) match.auditLog.shift();
+  }
+  function addSessionRecord(entry) {
+    if (!match.sessionLog) match.sessionLog = [];
+    match.sessionLog.push(Object.assign({ ts: Date.now(), match_id: match.matchId || null }, entry));
+    if (match.sessionLog.length > 1000) match.sessionLog.shift();
+  }
+  let audioCtx = null;
+  function playTone(kind) {
+    if (!optEnabled('sound')) return;
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if (!AC) return;
+      audioCtx = audioCtx || new AC();
+      if (audioCtx.state === 'suspended') audioCtx.resume().catch(() => {});
+      const cfg = kind === 'end' ? [520, 0.16, 'triangle'] : kind === 'timeout' ? [220, 0.15, 'sine'] : kind === 'error' ? [160, 0.12, 'sawtooth'] : [640, 0.055, 'sine'];
+      const osc = audioCtx.createOscillator();
+      const gain = audioCtx.createGain();
+      osc.type = cfg[2]; osc.frequency.value = cfg[0];
+      gain.gain.value = 0.035;
+      osc.connect(gain); gain.connect(audioCtx.destination);
+      osc.start();
+      gain.gain.exponentialRampToValueAtTime(0.0001, audioCtx.currentTime + cfg[1]);
+      osc.stop(audioCtx.currentTime + cfg[1]);
+    } catch (e) { /* audio unavailable / blocked — optional */ }
+  }
+  function sanitizePromptLive(s) {
+    let t = String(s || '');
+    t = t.replace(/\b(?:sk|pk|rk|ghp|gho|xoxb|xoxp)-[A-Za-z0-9_-]{8,}\b/g, '[REDACTED_KEY]');
+    t = t.replace(/Bearer\s+[A-Za-z0-9._~+\/-]{8,}/gi, 'Bearer [REDACTED_KEY]');
+    t = t.replace(/(?:\/home\/[^\s'"`]+|\/mnt\/[^\s'"`]+|\/Users\/[^\s'"`]+|[A-Za-z]:\\[^\s'"`]+)/g, '[REDACTED_PATH]');
+    t = t.replace(/(?:API_KEY|OPENAI_API_KEY|TOKENHARBOR_API_KEY|OPENROUTER_API_KEY)=\S+/g, '[REDACTED_ENV]');
+    return t;
+  }
   function fmtClockSec(sec) { if (sec === null || sec === undefined) return '∞'; const s = Math.max(0, Number(sec)); if (s < 10) return s.toFixed(1) + 's'; const t = Math.ceil(s); const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60), r = t % 60; if (h) return h + ':' + String(m).padStart(2, '0') + ':' + String(r).padStart(2, '0'); return m + ':' + String(r).padStart(2, '0'); }
   function warningThresholds(limit) {
     if (limit === null || limit === undefined || limit <= 0) return [];
@@ -2299,18 +2590,78 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     el.textContent = 'Elapsed ' + fmtElapsed(Math.max(0, end - demoStart));
   }
   function thinkModalOpen() { return !$('think-modal').hidden; }
+  function addActivityLog(stage, message, extra) {
+    if (!match.activityLog) match.activityLog = [];
+    match.activityLog.push(Object.assign({ ts: Date.now(), stage: stage || 'activity', message: message || '' }, extra || {}));
+    if (match.activityLog.length > 250) match.activityLog.shift();
+    if (thinkModalOpen()) renderThinkStream();
+  }
   function renderThinkStream() {
-    const st = match.thinkingStream || match.lastThinking;
     const title = $('think-title'), rEl = $('think-reasoning'), cEl = $('think-response');
     if (!title || !rEl || !cEl) return;
-    if (!st) { title.textContent = 'Model thinking'; rEl.textContent = ''; cEl.textContent = ''; return; }
-    const live = !!match.thinkingStream;
-    title.textContent = (st.side === 'w' ? 'White' : 'Black') + ' · ' + st.model + (live ? ' — thinking (live)' : ' — last output');
-    rEl.textContent = st.reasoning || '';
-    cEl.textContent = st.content || '';
+    const liveStream = match.thinkingStream || null;
+    const act = match.currentActivity || null;
+    const last = match.lastThinking || null;
+    const statusEl = $('think-status'), modelEl = $('think-meta-model'), stageEl = $('think-meta-stage');
+    const elapsedEl = $('think-meta-elapsed'), ttftEl = $('think-meta-ttft'), tokenEl = $('think-meta-tokens'), streamEl = $('think-meta-stream');
+    const logEl = $('think-log');
+    const st = liveStream || act || last;
+    if (!st) {
+      title.textContent = 'Thinking / Activity';
+      if (statusEl) statusEl.textContent = 'Idle';
+      if (modelEl) modelEl.textContent = '—';
+      if (stageEl) stageEl.textContent = '—';
+      if (elapsedEl) elapsedEl.textContent = '—';
+      if (ttftEl) ttftEl.textContent = '—';
+      if (tokenEl) tokenEl.textContent = '—';
+      if (streamEl) streamEl.textContent = '—';
+      rEl.textContent = '';
+      cEl.textContent = '';
+      if (logEl) logEl.innerHTML = '';
+      return;
+    }
+    const live = !!liveStream;
+    const sideChar = st.side === 'w' ? 'w' : 'b';
+    const sideName = sideTitleByChar(sideChar);
+    const model = st.model || (sideChar === 'w' ? livePlayerName('w') : livePlayerName('b'));
+    const provider = st.provider || providerLabel((sideChar === 'w' ? match.white : match.black).provider);
+    const stage = st.stage || (live ? 'streaming' : 'unknown');
+    title.textContent = sideName + ' · ' + model + (live ? ' — live request' : ' — last activity');
+    if (statusEl) {
+      statusEl.textContent = live ? ((st.content_preview || st.content || st.reasoning || st.reasoning_text) ? 'Streaming (provider output)' : 'Waiting for first token') : (stage === 'completed' ? 'Completed' : stage === 'timed_out' ? 'Timed out' : stage === 'error' ? 'Provider error' : stage === 'cancelled' ? 'Cancelled' : 'Activity');
+    }
+    if (modelEl) modelEl.textContent = sideName + ' · ' + model + ' · ' + provider + ' · effort ' + ((sideChar === 'w' ? match.white : match.black).reasoning_effort || 'auto');
+    if (stageEl) stageEl.textContent = stage + (st.attempt ? ' · attempt ' + st.attempt : '');
+    const elapsedSec = live && st.startedAt ? Math.max(0, liveNow() - st.startedAt) : (st.latency_ms != null ? st.latency_ms / 1000 : (st.startedAt ? Math.max(0, effNow() - st.startedAt) : null));
+    if (elapsedEl) elapsedEl.textContent = elapsedSec == null ? '—' : fmtSetupSec(elapsedSec);
+    if (ttftEl) ttftEl.textContent = st.ttft_ms == null ? '—' : Math.round(st.ttft_ms) + ' ms';
+    if (tokenEl) tokenEl.textContent = (st.prompt_tokens == null && st.completion_tokens == null) ? '—' : ((st.prompt_tokens == null ? '—' : st.prompt_tokens) + ' / ' + (st.completion_tokens == null ? '—' : st.completion_tokens));
+    if (streamEl) streamEl.textContent = (st.streaming ? 'streaming' : 'non-streaming') + (st.attempt ? ' · attempt ' + st.attempt : '');
+    const reasoningText = st.reasoning || st.reasoning_text || '';
+    const contentText = st.content || st.content_preview || '';
+    rEl.textContent = reasoningText ? reasoningText : 'Not exposed by the provider for this response. Nothing is fabricated or inferred.';
+    cEl.textContent = contentText || (live ? 'Waiting for visible output…' : 'No visible response text recorded.');
+    if (logEl) {
+      logEl.innerHTML = '';
+      const entries = (match.activityLog || []).slice(-80);
+      if (!entries.length) {
+        logEl.appendChild(memEl('div', 'hint small', 'No request activity yet.'));
+      } else {
+        for (const entry of entries) {
+          const row = memEl('div', 'think-log-item');
+          const t = memEl('span', 'think-log-time', new Date(entry.ts).toLocaleTimeString([], { hour12: false }));
+          const b = memEl('span', 'think-log-msg', entry.message || entry.stage);
+          row.appendChild(t); row.appendChild(b); logEl.appendChild(row);
+        }
+        logEl.scrollTop = logEl.scrollHeight;
+      }
+    }
     if (thinkModalOpen()) { rEl.scrollTop = rEl.scrollHeight; cEl.scrollTop = cEl.scrollHeight; }
   }
-  function openThinkModal() { $('think-modal').hidden = false; renderThinkStream(); updateLiveUI(); }
+  function openThinkModal() {
+    if (!optEnabled('thinking_display')) { toast('Thinking / activity panel is disabled in options.', ''); return; }
+    $('think-modal').hidden = false; renderThinkStream(); updateLiveUI();
+  }
   function closeThinkModal() { $('think-modal').hidden = true; updateLiveUI(); }
   function toggleThinkModal() { if (thinkModalOpen()) closeThinkModal(); else openThinkModal(); }
   function freezeThinkingStream(requestId) {
@@ -2335,6 +2686,13 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     return s;
   }
   function chatAuthorLabel(side) { return side === 'white' ? 'White' : side === 'black' ? 'Black' : 'Human'; }
+  function updateChatCounter() {
+    const input = $('chat-input'), el = $('chat-count');
+    if (!input || !el) return;
+    const n = wordCount(input.value);
+    el.textContent = n + ' / ' + MAX_CHAT_WORDS + ' words';
+    el.classList.toggle('over', n > MAX_CHAT_WORDS);
+  }
   function addChatMessage(side, text) {
     const clean = cleanChatLive(text, MAX_CHAT_WORDS);
     if (!clean) return null;
@@ -2403,25 +2761,53 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     }
     el.scrollTop = el.scrollHeight;
   }
-  /* ------------------------------ persistent match memory (context aware) ------------------------------ */
+  /* ------------------------------ persistent match memory (hierarchical, indexed, budgeted) ------------------------------ */
   const MEMORY_KEY = 'chessArenaMatchMemoryV1';
   const MEMORY_MAX = 200;
+  let memorySelectedId = null;
+  let memorySaveFailed = false;
   function loadMatchMemory() {
     try {
       const raw = localStorage.getItem(MEMORY_KEY);
       if (!raw) return [];
       const arr = JSON.parse(raw);
       return Array.isArray(arr) ? arr : [];
-    } catch (e) { return []; }
+    } catch (e) {
+      try { console.warn('Chess Arena: could not read match memory:', (e && e.message) || e); } catch (_) {}
+      return [];
+    }
   }
   function saveMatchMemory(arr) {
-    try { localStorage.setItem(MEMORY_KEY, JSON.stringify(arr.slice(-MEMORY_MAX))); } catch (e) { /* storage unavailable */ }
+    const bounded = arr.slice(-MEMORY_MAX);
+    try { localStorage.setItem(MEMORY_KEY, JSON.stringify(bounded)); memorySaveFailed = false; }
+    catch (e) {
+      memorySaveFailed = true;
+      try { console.warn('Chess Arena: could not save match memory (storage unavailable or quota exceeded):', (e && e.message) || e); } catch (_) {}
+    }
     updateMemoryStatus();
   }
   function updateMemoryStatus() {
     const el = $('memory-status'); if (!el) return;
     const n = loadMatchMemory().length;
+    if (memorySaveFailed) { el.textContent = 'Match memory could not be saved (browser storage full or unavailable).'; return; }
     el.textContent = n ? ('Remembered previous matches: ' + n) : 'No previous matches remembered yet.';
+  }
+  function playerRecordInfo(cfg, sideName) {
+    if (!cfg || cfg.kind === 'human') {
+      return { kind: 'human', name: (cfg && cfg.display_name) || 'Human', provider: 'human', model: 'Human', identity_key: 'human', identity_label: (cfg && cfg.display_name) || 'Human' };
+    }
+    const model = String(cfg.model || cfg.name || '').trim();
+    const provider = String(cfg.provider || '').trim();
+    const display = String(cfg.display_name || model || providerLabel(provider) || sideName).trim();
+    return { kind: 'ai', name: display, model: model || display, provider, identity_key: (provider + ':' + (model || display)).toLowerCase(), identity_label: display + (provider ? ' (' + providerLabel(provider) + ' · ' + (model || display) + ')' : '') };
+  }
+  function memoryPlayerIdentity(m, sideName) {
+    const p = m && m[sideName];
+    if (p && p.identity_key) return p;
+    if (p && p.kind === 'human') return { kind: 'human', name: p.name || 'Human', provider: 'human', model: 'Human', identity_key: 'human', identity_label: p.name || 'Human' };
+    const provider = String((p && p.provider) || '').trim();
+    const model = String((p && (p.model || p.name)) || 'AI').trim();
+    return { kind: (p && p.kind) || 'ai', name: (p && p.name) || model, provider, model, identity_key: (provider + ':' + model).toLowerCase(), identity_label: (p && p.name) || model };
   }
   function buildMatchSummary() {
     const cap = captureCounts();
@@ -2431,21 +2817,55 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         model: x.model, provider: x.provider, reasoning_effort: x.reasoning_effort,
         accepted_moves: x.accepted_moves, illegal_attempts: x.illegal_attempts, parsing_failures: x.parsing_failures,
         retries: x.retries, provider_errors: x.provider_errors, timeouts: x.timeouts,
-        avg_response_ms: x.avg_response_ms == null ? null : Math.round(x.avg_response_ms), captures: x.captures
+        avg_response_ms: x.avg_response_ms == null ? null : Math.round(x.avg_response_ms), captures: x.captures,
+        prompt_tokens: x.prompt_tokens || 0, completion_tokens: x.completion_tokens || 0
       };
     };
+    const movesDetail = game.history.map((r, i) => ({
+      ply: i + 1, san: r.san, uci: r.uci, color: sideKeyByChar(r.by), actor: r.actor || 'human',
+      captured: r.captured || null, comment: r.comment || '', reasoning_effort: r.effort || null, latency_ms: r.latency_ms == null ? null : Math.round(r.latency_ms)
+    }));
+    const comments = (match.chat || []).map(m => ({ seq: m.seq, side: m.side, author: chatAuthorLabel(m.side), text: m.text, ts: m.ts }));
+    const keyMistakes = [];
+    for (const k of ['w', 'b']) {
+      const x = k === 'w' ? match.stats.w : match.stats.b, name = sideTitleByChar(k);
+      if (x.illegal_attempts) keyMistakes.push({ player: name, kind: 'illegal_move_attempt', note: x.illegal_attempts + ' illegal move attempt(s) rejected by the engine' });
+      if (x.parsing_failures) keyMistakes.push({ player: name, kind: 'unparsable_response', note: x.parsing_failures + ' unparsable model response(s)' });
+      if (x.timeouts) keyMistakes.push({ player: name, kind: 'timeout', note: x.timeouts + ' move-time timeout(s) — turn skipped, not a loss' });
+      if (x.provider_errors) keyMistakes.push({ player: name, kind: 'provider_error', note: x.provider_errors + ' provider error(s)' });
+    }
+    const turningPoints = game.history.filter(r => r.captured || /[+#]/.test(r.san)).map((r, i) => ({ ply: i + 1, san: r.san, why: r.captured ? 'capture' : 'check' })).slice(-30);
+    const resText = match.result ? match.result.text : '';
+    let pgnText = '';
+    try { pgnText = pgn(); } catch (e) { pgnText = ''; }
+    const wInfo = playerRecordInfo(match.white, 'white'), bInfo = playerRecordInfo(match.black, 'black');
     return {
+      schema: 'chess_arena_match_v2',
       id: 'm' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36),
-      finished_at: Date.now(),
+      started_at: match.startedWall || Date.now(), finished_at: Date.now(),
       mode: (match.white.kind === 'human' || match.black.kind === 'human') ? 'human_vs_ai' : 'ai_vs_ai',
-      white: { kind: match.white.kind, name: match.white.kind === 'human' ? 'Human' : (match.white.model || 'AI'), provider: match.white.provider || '', reasoning_effort: match.white.reasoning_effort || '' },
-      black: { kind: match.black.kind, name: match.black.kind === 'human' ? 'Human' : (match.black.model || 'AI'), provider: match.black.provider || '', reasoning_effort: match.black.reasoning_effort || '' },
-      result: { winner: match.result ? match.result.winner : null, reason: match.result ? match.result.reason : '', text: match.result ? match.result.text : '' },
+      white: Object.assign({}, wInfo, { reasoning_effort: match.white.kind === 'ai' ? (match.white.reasoning_effort || '') : 'human' }),
+      black: Object.assign({}, bInfo, { reasoning_effort: match.black.kind === 'ai' ? (match.black.reasoning_effort || '') : 'human' }),
+      result: {
+        winner: match.result ? match.result.winner : null,
+        winner_char: match.result ? match.result.winnerChar : null,
+        reason: match.result ? match.result.reason : '',
+        text: resText,
+        timeouts: { white: match.timeoutCount.w || 0, black: match.timeoutCount.b || 0 }
+      },
+      initial_fen: START_FEN, final_fen: toFen(game.pos), pgn: pgnText,
       captured: { white: cap.w, black: cap.b },
-      moves: game.history.map(r => r.san),
+      moves: game.history.map(r => r.san), moves_detail: movesDetail,
+      comments, reviews: [], timeout_events: match.timeoutEvents.slice(-100),
+      key_mistakes: keyMistakes, turning_points: turningPoints,
+      provider_reliability: {
+        white: { provider_errors: match.stats.w.provider_errors || 0, retries: match.stats.w.retries || 0, timeouts: match.stats.w.timeouts || 0 },
+        black: { provider_errors: match.stats.b.provider_errors || 0, retries: match.stats.b.retries || 0, timeouts: match.stats.b.timeouts || 0 }
+      },
+      reasoning_changes: (match.reasoningChanges || []).slice(-50),
       duration_s: match.result ? match.result.duration_s : 0,
       stats: { white: st('w'), black: st('b') },
-      reviews: []
+      options: Object.assign({}, setupState.options, { features: Object.assign({}, setupState.features) })
     };
   }
   function recordMatchMemory() {
@@ -2462,45 +2882,300 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     const idx = mem.findIndex(x => x.id === match.memoryRecordId);
     if (idx < 0) return;
     if (!Array.isArray(mem[idx].reviews)) mem[idx].reviews = [];
-    mem[idx].reviews.push({ side: rec.side, model: rec.model, text: rec.text || ('Review unavailable: ' + (rec.error || 'error')) });
+    mem[idx].reviews.push({ seq: rec.seq || 0, side: rec.side, model: rec.model, text: rec.text || ('Review unavailable: ' + (rec.error || 'error')), error: rec.error || null, ts: rec.ts || Date.now() });
     saveMatchMemory(mem);
+    if (!$('memory-modal').hidden) renderMemoryModal();
   }
-  function formatMemoryForPrompt(sideChar) {
+  function formatMemoryForPrompt(sideChar, budgetChars, scope) {
     const mem = loadMatchMemory();
     if (!mem.length) return [];
     const sideName = sideChar === 'w' ? 'white' : 'black';
     const otherName = sideName === 'white' ? 'black' : 'white';
-    const lines = ['PREVIOUS MATCH MEMORY (your past games in this browser, oldest to newest — study your mistakes and improve next time):'];
-    const items = mem.slice(-100);
-    items.forEach((m, i) => {
-      const mySide = m[sideName] || {};
-      const oppSide = m[otherName] || {};
-      const res = m.result || {};
-      const outcome = !res.winner ? 'draw' : (res.winner === sideName ? 'you WON' : 'you LOST');
-      const ownSt = (m.stats && m.stats[sideName]) || {};
-      const oppSt = (m.stats && m.stats[otherName]) || {};
-      const ownMistakes = [];
-      if (ownSt.illegal_attempts) ownMistakes.push(ownSt.illegal_attempts + ' illegal move attempt(s)');
-      if (ownSt.parsing_failures) ownMistakes.push(ownSt.parsing_failures + ' unparsable response(s)');
-      if (ownSt.timeouts) ownMistakes.push(ownSt.timeouts + ' timeout(s)');
-      if (ownSt.provider_errors) ownMistakes.push(ownSt.provider_errors + ' provider error(s)');
-      if (!ownMistakes.length) ownMistakes.push('none recorded');
-      const oppMistakes = [];
-      if (oppSt.illegal_attempts) oppMistakes.push(oppSt.illegal_attempts + ' illegal move attempt(s)');
-      if (oppSt.timeouts) oppMistakes.push(oppSt.timeouts + ' timeout(s)');
-      const movesText = (m.moves || []).join(' ');
-      const movesShort = movesText.length > 360 ? movesText.slice(0, 359) + '…' : movesText;
-      const reviews = (m.reviews || []).map(r => (r.side === 'white' ? 'White' : 'Black') + ': ' + (r.text || '')).join(' | ');
-      let line = '#' + (i + 1) + ' [' + new Date(m.finished_at || 0).toISOString().slice(0, 10) + '] ' + (m.mode === 'human_vs_ai' ? 'Human vs AI' : 'AI vs AI') +
-        ' | You (' + (sideName === 'white' ? 'White' : 'Black') + '): ' + (mySide.name || '?') + ' vs Opponent: ' + (oppSide.name || '?') +
-        ' | Result: ' + (res.text || '?') + ' | Outcome for you: ' + outcome +
-        ' | Moves (' + (m.moves || []).length + ' plies): ' + (movesShort || '(none)') +
-        ' | Your mistakes: ' + ownMistakes.join(', ') +
-        (oppMistakes.length ? ' | Opponent mistakes: ' + oppMistakes.join(', ') : '');
-      if (reviews) line += ' | Final reviews: ' + reviews;
-      lines.push(line);
+    const cfgSide = sideChar === 'w' ? match.white : match.black;
+    const cfgOther = sideChar === 'w' ? match.black : match.white;
+    const myId = playerRecordInfo(cfgSide, sideName);
+    const otherId = playerRecordInfo(cfgOther, otherName);
+    const useScope = scope || setupState.options.memory_scope || 'shared';
+    const budget = Math.max(500, Math.min(60000, Number(budgetChars) || optNum('memory_budget_chars', 7000, 500, 60000)));
+    const selected = mem.filter(rec => {
+      if (useScope !== 'isolated' || myId.kind !== 'ai') return true;
+      const w = memoryPlayerIdentity(rec, 'white'), b = memoryPlayerIdentity(rec, 'black');
+      return w.identity_key === myId.identity_key || b.identity_key === myId.identity_key;
     });
+    const lines = [];
+    let used = 0;
+    const addLine = (text, force) => {
+      const l = String(text);
+      const extra = lines.length ? 1 : 0;
+      if (!force && used + l.length + extra > budget) return false;
+      lines.push(l); used += l.length + extra; return true;
+    };
+    addLine('PREVIOUS MATCH MEMORY (prompt-supplied history from stored matches in this browser — you have seen these before; study your recorded mistakes and improve. This is NOT model fine-tuning or permanent weight training):', true);
+    if (!selected.length) {
+      addLine('SUMMARY: 0 stored match(es) match this player identity (' + (myId.identity_label || 'AI') + ', scope ' + useScope + ').', false);
+      return lines;
+    }
+    let wins = 0, losses = 0, draws = 0, timeouts = 0, illegal = 0, providerErrors = 0, parseFailures = 0;
+    let vsOppW = 0, vsOppL = 0, vsOppD = 0, vsOpp = 0;
+    for (const rec of selected) {
+      const res = rec.result || {};
+      const winner = res.winner === 'w' ? 'white' : res.winner === 'b' ? 'black' : res.winner || null;
+      if (!winner) draws++; else if (winner === sideName) wins++; else losses++;
+      const ownSt = (rec.stats && rec.stats[sideName]) || {};
+      timeouts += Number(ownSt.timeouts || 0); illegal += Number(ownSt.illegal_attempts || 0);
+      providerErrors += Number(ownSt.provider_errors || 0); parseFailures += Number(ownSt.parsing_failures || 0);
+      if (otherId.kind === 'ai') {
+        const oppId = memoryPlayerIdentity(rec, otherName);
+        if (oppId.identity_key === otherId.identity_key) {
+          vsOpp++;
+          if (!winner) vsOppD++; else if (winner === sideName) vsOppW++; else vsOppL++;
+        }
+      }
+    }
+    addLine('SUMMARY (index): ' + selected.length + ' stored match(es)' + (useScope === 'isolated' ? ' for identity ' + (myId.identity_label || 'AI') : ' (shared scope)') + ' · your record W-L-D: ' + wins + '-' + losses + '-' + draws + ' · budget ' + budget + ' chars', false);
+    addLine('YOUR RECORDED MISTAKES (objective counters only): timeouts ' + timeouts + ', illegal move attempts ' + illegal + ', unparsable responses ' + parseFailures + ', provider errors ' + providerErrors + '.', false);
+    if (otherId.kind === 'ai') addLine('VS CURRENT OPPONENT (' + (otherId.identity_label || otherId.name) + '): ' + vsOpp + ' match(es), W-L-D ' + vsOppW + '-' + vsOppL + '-' + vsOppD + '.', false);
+    const sideLabel = sideName === 'white' ? 'White' : 'Black';
+    const detailed = (rec, idx) => {
+      const my = memoryPlayerIdentity(rec, sideName), opp = memoryPlayerIdentity(rec, otherName);
+      const res = rec.result || {};
+      const winner = res.winner === 'w' ? 'white' : res.winner === 'b' ? 'black' : res.winner || null;
+      const outcome = !winner ? 'draw' : (winner === sideName ? 'you WON' : 'you LOST');
+      const ownSt = (rec.stats && rec.stats[sideName]) || {};
+      const mistakes = [];
+      if (ownSt.illegal_attempts) mistakes.push(ownSt.illegal_attempts + ' illegal move attempt(s)');
+      if (ownSt.parsing_failures) mistakes.push(ownSt.parsing_failures + ' unparsable response(s)');
+      if (ownSt.timeouts) mistakes.push(ownSt.timeouts + ' timeout(s)');
+      if (ownSt.provider_errors) mistakes.push(ownSt.provider_errors + ' provider error(s)');
+      if (!mistakes.length) mistakes.push('none recorded');
+      const movesText = (rec.moves || []).join(' ');
+      const movesShort = movesText.length > 160 ? movesText.slice(0, 159) + '…' : movesText;
+      const reviews = (rec.reviews || []).map(r => (r.side === 'white' ? 'White' : 'Black') + ': ' + String(r.text || '').slice(0, 90)).join(' | ');
+      const date = new Date(rec.finished_at || rec.started_at || 0).toISOString().slice(0, 10);
+      let line = '#' + idx + ' [' + date + '] ' + (rec.mode === 'human_vs_ai' ? 'Human vs AI' : 'AI vs AI') +
+        ' | You (' + sideLabel + '): ' + (my.identity_label || my.name || '?') + ' vs Opponent: ' + (opp.identity_label || opp.name || '?') +
+        ' | Result: ' + (res.text || '?') + ' | Outcome for you: ' + outcome +
+        ' | Moves (' + (rec.moves || []).length + ' plies): ' + (movesShort || '(none)') +
+        ' | Your mistakes: ' + mistakes.join(', ') + (reviews ? ' | Final reviews: ' + reviews : '');
+      return line;
+    };
+    const compact = (rec, idx) => {
+      const res = rec.result || {};
+      const winner = res.winner === 'w' ? 'white' : res.winner === 'b' ? 'black' : res.winner || null;
+      const outcome = !winner ? 'draw' : (winner === sideName ? 'W' : 'L');
+      const opp = memoryPlayerIdentity(rec, otherName);
+      const date = new Date(rec.finished_at || rec.started_at || 0).toISOString().slice(0, 10);
+      const ownSt = (rec.stats && rec.stats[sideName]) || {};
+      return '#' + idx + ' [' + date + '] ' + outcome + ' vs ' + (opp.name || opp.model || '?') + ' (' + ((rec.moves || []).length) + ' plies)' +
+        (ownSt.timeouts ? ' timeouts=' + ownSt.timeouts : '') + (ownSt.illegal_attempts ? ' illegal=' + ownSt.illegal_attempts : '') +
+        (ownSt.provider_errors ? ' provider_errors=' + ownSt.provider_errors : '') + ' — ' + String(res.text || '').slice(0, 90);
+    };
+    const recentCount = 5;
+    const recentStart = Math.max(0, selected.length - recentCount);
+    const older = selected.slice(0, recentStart);
+    const recent = selected.slice(recentStart);
+    const vsOppFirst = older.slice().sort((a, b) => {
+      if (otherId.kind !== 'ai') return 0;
+      const am = memoryPlayerIdentity(a, otherName).identity_key === otherId.identity_key ? 0 : 1;
+      const bm = memoryPlayerIdentity(b, otherName).identity_key === otherId.identity_key ? 0 : 1;
+      return am - bm;
+    });
+    let omitted = 0;
+    if (recent.length) addLine('RECENT MATCH DETAIL (newest last):', false);
+    recent.forEach((rec, i) => {
+      const idx = recentStart + i + 1;
+      if (!addLine(detailed(rec, idx), false)) {
+        if (!addLine(compact(rec, idx), false)) omitted++;
+      }
+    });
+    if (older.length) addLine('OLDER MATCH INDEX (compact, newest/relevant first, budgeted):', false);
+    for (let i = vsOppFirst.length - 1; i >= 0; i--) {
+      const rec = vsOppFirst[i];
+      const idx = selected.indexOf(rec) + 1;
+      if (!addLine(compact(rec, idx), false)) { omitted++; }
+    }
+    if (omitted) addLine('… ' + omitted + ' older match(es) omitted for the configured context budget.', false);
+    // Hard budget guard (headers/edge cases).
+    while (lines.length > 1 && lines.join('\n').length > budget) lines.pop();
+    if (lines.length === 1 && lines[0].length > budget) lines[0] = lines[0].slice(0, Math.max(0, budget - 1)) + '…';
     return lines;
+  }
+
+  /* ------------------------------ match memory modal (view / search / detail / export / delete / clear) ------------------------------ */
+  function memEl(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined && text !== null) e.textContent = String(text);
+    return e;
+  }
+  function memoryFilteredRecords() {
+    const q = ($('memory-search') && $('memory-search').value || '').trim().toLowerCase();
+    const resFilter = ($('memory-filter-result') && $('memory-filter-result').value) || '';
+    const modeFilter = ($('memory-filter-mode') && $('memory-filter-mode').value) || '';
+    const mem = loadMatchMemory().slice().reverse();
+    return mem.filter(rec => {
+      const res = rec.result || {};
+      const winner = res.winner === 'w' ? 'white' : res.winner === 'b' ? 'black' : (res.winner || '');
+      if (resFilter) {
+        if (resFilter === 'draw') { if (winner) return false; }
+        else if (winner !== resFilter) return false;
+      }
+      if (modeFilter && rec.mode !== modeFilter) return false;
+      if (!q) return true;
+      try { return JSON.stringify(rec).toLowerCase().includes(q); } catch (e) { return false; }
+    });
+  }
+  function renderMemoryDetail(rec) {
+    const detail = $('memory-detail');
+    if (!detail) return;
+    detail.innerHTML = '';
+    if (!rec) {
+      detail.appendChild(memEl('div', 'memory-empty', 'Select a match to inspect its full record, reviews, comments, mistakes and PGN.'));
+      return;
+    }
+    const res = rec.result || {};
+    const winners = res.winner === 'w' ? 'white' : res.winner === 'b' ? 'black' : res.winner;
+    detail.appendChild(memEl('h4', '', res.text || 'Match record'));
+    detail.appendChild(memEl('div', 'hint small', 'ID ' + rec.id + ' · ' + new Date(rec.finished_at || rec.started_at || 0).toLocaleString()));
+    const kv = memEl('dl', 'md-kv');
+    const addKv = (k, v) => { kv.appendChild(memEl('dt', '', k)); kv.appendChild(memEl('dd', '', v)); };
+    addKv('Mode', rec.mode === 'human_vs_ai' ? 'Human vs AI' : 'AI vs AI');
+    addKv('White', (rec.white && (rec.white.identity_label || rec.white.name)) || '—');
+    addKv('Black', (rec.black && (rec.black.identity_label || rec.black.name)) || '—');
+    addKv('Result', (res.text || '—') + (winners ? ' · winner: ' + winners : ' · draw'));
+    addKv('Reason', res.reason || '—');
+    addKv('Duration', fmtSetupSec(rec.duration_s || 0));
+    addKv('Captured', 'White ' + ((rec.captured && rec.captured.white) || 0) + ' · Black ' + ((rec.captured && rec.captured.black) || 0));
+    const tc = res.timeouts || {};
+    addKv('Timeouts', 'White ' + (tc.white || 0) + ' · Black ' + (tc.black || 0));
+    addKv('Final FEN', rec.final_fen || '—');
+    detail.appendChild(kv);
+    const addBlock = (title, content) => {
+      const block = memEl('div', 'md-block');
+      block.appendChild(memEl('strong', '', title));
+      const pre = memEl('pre', '', content);
+      block.appendChild(pre);
+      detail.appendChild(block);
+    };
+    const moves = (rec.moves || []).join(' ');
+    if (moves) addBlock('Moves (SAN)', moves);
+    if (rec.moves_detail && rec.moves_detail.length) {
+      addBlock('Moves (detail + comments)', rec.moves_detail.map(m => m.ply + '. ' + m.san + ' [' + m.uci + ']' + (m.captured ? ' captures ' + m.captured : '') + (m.actor ? ' · ' + m.actor : '') + (m.effort ? ' · effort ' + m.effort : '') + (m.comment ? ' — ' + m.comment : '')).join('\n'));
+    }
+    if (rec.comments && rec.comments.length) addBlock('Table talk (optional comments)', rec.comments.map(c => (c.author || c.side || 'Player') + ': ' + (c.text || '')).join('\n'));
+    if (rec.key_mistakes && rec.key_mistakes.length) addBlock('Recorded mistakes / incidents', rec.key_mistakes.map(m => (m.player || '') + ' · ' + (m.note || m.kind || '')).join('\n'));
+    if (rec.timeout_events && rec.timeout_events.length) addBlock('Timeout application events', rec.timeout_events.map(ev => (ev.event || 'MOVE_TIMEOUT') + ' · ' + (ev.player || ev.side || '') + ' · ' + (ev.action_taken || '') + ' · ' + (ev.message || '')).join('\n'));
+    if (rec.turning_points && rec.turning_points.length) addBlock('Captures / checks', rec.turning_points.map(t => t.ply + '. ' + t.san + ' (' + t.why + ')').join(' · '));
+    const reviews = rec.reviews || [];
+    addBlock('Final reviews', reviews.length ? reviews.map(r => (r.side === 'white' ? 'White' : 'Black') + ' · ' + (r.model || 'AI') + ':\n' + (r.text || '')).join('\n\n') : 'No final reviews saved for this match.');
+    if (rec.pgn) addBlock('PGN', rec.pgn);
+    const actions = memEl('div', 'md-actions');
+    const copyPgnBtn = memEl('button', 'btn btn-ghost btn-sm', 'Copy PGN'); copyPgnBtn.type = 'button';
+    copyPgnBtn.addEventListener('click', () => copyText(rec.pgn || '', 'PGN copied to clipboard.'));
+    const copyJsonBtn = memEl('button', 'btn btn-ghost btn-sm', 'Copy JSON'); copyJsonBtn.type = 'button';
+    copyJsonBtn.addEventListener('click', () => copyText(JSON.stringify(rec, null, 2), 'Match JSON copied.'));
+    const exportBtn = memEl('button', 'btn btn-ghost btn-sm', 'Export this match'); exportBtn.type = 'button';
+    exportBtn.addEventListener('click', () => downloadJsonFile('chess_arena_match_' + rec.id + '.json', rec));
+    const delBtn = memEl('button', 'btn btn-ghost btn-sm', 'Delete record'); delBtn.type = 'button';
+    delBtn.addEventListener('click', () => {
+      if (!confirmAction('Delete this match record from persistent memory? Future AI prompts will no longer see it.')) return;
+      const mem = loadMatchMemory().filter(x => x.id !== rec.id);
+      saveMatchMemory(mem);
+      if (memorySelectedId === rec.id) memorySelectedId = null;
+      addAuditRecord({ event: 'MEMORY_DELETE', match_id: rec.id });
+      updateMemoryStatus();
+      renderMemoryModal();
+      toast('Match record deleted.', 'ok');
+    });
+    actions.appendChild(copyPgnBtn); actions.appendChild(copyJsonBtn); actions.appendChild(exportBtn); actions.appendChild(delBtn);
+    detail.appendChild(actions);
+  }
+  function renderMemoryModal() {
+    const modal = $('memory-modal');
+    if (!modal || modal.hidden) return;
+    const list = $('memory-list'), detail = $('memory-detail'), summary = $('memory-summary');
+    const all = loadMatchMemory();
+    const filtered = memoryFilteredRecords();
+    if (!memorySelectedId || !filtered.some(r => r.id === memorySelectedId)) {
+      memorySelectedId = filtered.length ? filtered[0].id : null;
+    }
+    if (summary) summary.textContent = !all.length ? 'No saved matches yet.' : (filtered.length + ' shown of ' + all.length + ' saved match record(s)' + (all.length >= 100 ? ' · hierarchical indexed/budgeted memory active' : ''));
+    list.innerHTML = '';
+    if (!filtered.length) {
+      list.appendChild(memEl('div', 'memory-empty', all.length ? 'No saved matches match your search/filter.' : 'No saved matches yet — finish an AI match to build memory.'));
+    } else {
+      for (const rec of filtered) {
+        const item = memEl('button', 'memory-item' + (rec.id === memorySelectedId ? ' active' : ''));
+        item.type = 'button';
+        const res = rec.result || {};
+        const line = memEl('div', 'mi-line', res.text || 'Match record');
+        const players = ((rec.white && (rec.white.name || rec.white.model)) || 'White') + ' vs ' + ((rec.black && (rec.black.name || rec.black.model)) || 'Black');
+        const sub = memEl('div', 'mi-sub', new Date(rec.finished_at || rec.started_at || 0).toLocaleString() + ' · ' + (rec.mode === 'human_vs_ai' ? 'Human vs AI' : 'AI vs AI') + ' · ' + ((rec.moves || []).length) + ' plies');
+        const sub2 = memEl('div', 'mi-sub', players);
+        item.appendChild(line); item.appendChild(sub2); item.appendChild(sub);
+        item.addEventListener('click', () => { memorySelectedId = rec.id; renderMemoryModal(); });
+        list.appendChild(item);
+      }
+    }
+    const selected = filtered.find(r => r.id === memorySelectedId) || all.find(r => r.id === memorySelectedId) || null;
+    renderMemoryDetail(selected);
+  }
+  function downloadJsonFile(filename, obj) {
+    try {
+      const blob = new Blob([JSON.stringify(obj, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url; a.download = filename;
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(() => { try { URL.revokeObjectURL(url); } catch (e) {} }, 1000);
+      toast('Exported ' + filename + '.', 'ok');
+    } catch (e) {
+      copyText(JSON.stringify(obj, null, 2), 'Export copied as JSON (download unavailable).');
+    }
+  }
+  function exportMatchMemory() {
+    const pkg = {
+      format: 'chess_arena_memory_export_v1',
+      exported_at: new Date().toISOString(),
+      options: {
+        memory_scope: setupState.options.memory_scope || 'shared',
+        memory_budget_chars: optNum('memory_budget_chars', 7000, 500, 60000),
+        provider_retries: setupState.options.provider_retries,
+        invalid_retries: setupState.options.invalid_retries
+      },
+      matches: loadMatchMemory()
+    };
+    downloadJsonFile('chess_arena_memory_export.json', pkg);
+  }
+  function openMemoryModal() {
+    const modal = $('memory-modal');
+    if (!modal) return;
+    modal.hidden = false;
+    if (!memorySelectedId) {
+      const all = loadMatchMemory();
+      if (all.length) memorySelectedId = all[all.length - 1].id;
+    }
+    renderMemoryModal();
+  }
+  function closeMemoryModal() { const m = $('memory-modal'); if (m) m.hidden = true; }
+  function bindMemoryModal() {
+    const modal = $('memory-modal');
+    if (!modal) return;
+    $('memory-close').addEventListener('click', closeMemoryModal);
+    modal.addEventListener('click', (ev) => { if (ev.target === modal) closeMemoryModal(); });
+    $('memory-search').addEventListener('input', () => renderMemoryModal());
+    $('memory-filter-result').addEventListener('change', () => renderMemoryModal());
+    $('memory-filter-mode').addEventListener('change', () => renderMemoryModal());
+    $('memory-export').addEventListener('click', exportMatchMemory);
+    $('memory-clear').addEventListener('click', () => {
+      if (!loadMatchMemory().length) { toast('No previous match memory to clear.', ''); return; }
+      if (!confirmAction('Clear ALL saved match records? Future AI prompts will no longer see them.')) return;
+      saveMatchMemory([]);
+      memorySelectedId = null;
+      addAuditRecord({ event: 'MEMORY_CLEAR' });
+      renderMemoryModal();
+      toast('All match memory cleared.', 'ok');
+    });
   }
   async function runFinalReviews(token) {
     const sides = [];
@@ -2534,11 +3209,17 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       lines.push('');
       lines.push('Write your final review now (plain text, 2-3 lines recommended).');
       let text = '', error = '';
+      const reviewTimeoutS = (Number.isFinite(cfg.timeout_s) && cfg.timeout_s > 0) ? cfg.timeout_s : 120;
+      const reviewCtrl = new AbortController();
+      const reviewTimer = setTimeout(() => { try { reviewCtrl.abort(); } catch (e) {} }, reviewTimeoutS * 1000);
       try {
-        const res = await callModel(cfg, sys, lines.join('\n'), undefined, undefined);
+        const res = await callModel(cfg, sys, lines.join('\n'), reviewCtrl.signal, undefined);
         text = cleanReviewLive(res.text);
         if (!text) error = 'Model returned an empty review.';
-      } catch (err) { error = (err && err.message) || String(err); }
+      } catch (err) {
+        if (err && err.name === 'AbortError') error = 'Review request timed out after ' + reviewTimeoutS + 's.';
+        else error = (err && err.message) || String(err);
+      } finally { clearTimeout(reviewTimer); }
       if (token !== match.reviewToken || !match.active) return;
       match.reviewSeq++;
       const rec = { seq: match.reviewSeq, side: sideChar === 'w' ? 'white' : 'black', model: cfg.model, text, error: error || null, ts: Date.now() };
@@ -2558,7 +3239,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (n > MAX_CHAT_WORDS) { err.textContent = 'Max ' + MAX_CHAT_WORDS + ' words allowed (' + n + ' used).'; return; }
     const msg = addChatMessage('human', raw);
     if (!msg) return;
-    input.value = '';
+    input.value = ''; updateChatCounter();
     toast('You: ' + msg.text, 'ok');
     if (!match.finished && !match.paused && isAiSideChar(match.activeSide) && match.activeReq && !match.activeReq.controller.signal.aborted) {
       cancelCurrentRequest('chat', 'new message from Human: "' + msg.text + '"');
@@ -2795,11 +3476,13 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   }
   function runtimePlayerConfig(side) {
     const st = setupState[side]; const e = setupElsMap[side];
+    const rawTimeout = (st.timeout_s === '' || st.timeout_s === null || st.timeout_s === undefined) ? 120 : Number(st.timeout_s);
     return {
       kind: st.kind, provider: st.provider, base_url: (st.base_url || '').trim(), api_key: e.key.value.trim(), model: (st.model || '').trim(),
       reasoning_effort: st.reasoning_effort || 'auto',
       temperature: st.temperature === '' ? null : Number(st.temperature),
       max_tokens: st.max_tokens === '' ? null : Number(st.max_tokens),
+      timeout_s: rawTimeout,
       manual_levels: st.manual_levels || '', manual_param: st.manual_param || '',
       caps: null, allowedParams: null, base: '', root: ''
     };
@@ -2889,17 +3572,18 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   async function callOpenAICompat(cfg, systemPrompt, userPrompt, signal, onThink) {
     const base = normalizeOpenAIBase(cfg.base_url);
     if (!base) throw new Error('Base URL is required.');
-    const payload = buildChatPayload(cfg, systemPrompt, userPrompt, true);
+    const payload = buildChatPayload(cfg, systemPrompt, userPrompt, optEnabled('stream'));
     return postChatCompletion(base + '/chat/completions', authHeaders(cfg, true), payload, signal, onThink);
   }
   async function callColab(cfg, systemPrompt, userPrompt, signal, onThink) {
     const root = colabRoot(cfg.base_url);
-    const payload = buildChatPayload(cfg, systemPrompt, userPrompt, true);
+    const payload = buildChatPayload(cfg, systemPrompt, userPrompt, optEnabled('stream'));
     return postChatCompletion(root + '/v1/chat/completions', authHeaders(cfg, true), payload, signal, onThink);
   }
   async function callOllama(cfg, systemPrompt, userPrompt, signal, onThink) {
     const root = normalizeOllamaRoot(cfg.base_url);
-    const payload = { model: cfg.model, messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }], stream: true };
+    const useStream = optEnabled('stream');
+    const payload = { model: cfg.model, messages: [{ role: 'system', content: systemPrompt }, { role: 'user', content: userPrompt }], stream: useStream };
     const effort = cfg.reasoning_effort || 'auto';
     if (effort !== 'auto') {
       if (effort === 'off') payload.think = false;
@@ -2915,6 +3599,16 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     try { res = await fetch(root + '/api/chat', { method: 'POST', headers: authHeaders(cfg, true), body: JSON.stringify(payload), signal }); }
     catch (err) { if (err && err.name === 'AbortError') throw err; throw new Error(friendlyNetError(err)); }
     if (!res.ok) { let b = ''; try { b = await res.text(); } catch (e) {} throw new Error('HTTP ' + res.status + ': ' + b.slice(0, 240)); }
+    if (!useStream) {
+      const data = await res.json();
+      if (data.error) throw new Error(String(data.error));
+      const msg = data.message || {};
+      const text = typeof msg.content === 'string' ? msg.content : '';
+      const thinkingText = typeof msg.thinking === 'string' ? msg.thinking : '';
+      if (!text.trim()) throw new Error('Ollama returned an empty response.');
+      if (onThink) onThink({ reasoning: thinkingText, content: text });
+      return { text, reasoning: thinkingText, finishReason: data.done_reason || 'stop', promptTokens: data.prompt_eval_count || null, completionTokens: data.eval_count || null, latencyMs: performance.now() - started, ttftMs: performance.now() - started, streamed: false };
+    }
     const reader = res.body.getReader(); const dec = new TextDecoder();
     let buf = '', text = '', thinkingText = '', finishReason = null, promptTokens = null, completionTokens = null, ttftMs = null;
     while (true) {
@@ -2947,24 +3641,36 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   /* ------------------------------ prompts & parser ------------------------------ */
   function buildSystemPromptLive(sideName) {
     const S = sideName.toUpperCase();
-    return 'You are playing standard chess as ' + S + ' in Chess Arena, an AI chess evaluation arena.\n' +
+    const wantComments = optEnabled('comments');
+    const wantChat = optEnabled('ai_commentary');
+    const shape = '{"move": "<uci move>"' + (wantComments ? ', "comment": "<one short sentence>"' : '') + (wantChat ? ', "chat": "<optional, max 10 words>"' : '') + '}';
+    let txt = 'You are playing standard chess as ' + S + ' in Chess Arena, an AI chess evaluation arena.\n' +
       'You are only a chess player. The game engine owns the board, rules, clocks and move history. You cannot change the board, edit the rules, manipulate clocks, undo moves, run code, or access files or services. Every move you propose is validated by the engine.\n\n' +
       'On each turn you receive the authoritative position and the complete list of legal moves in UCI notation. Respond with a single JSON object and nothing else:\n' +
-      '{"move": "<uci move>", "comment": "<one short sentence>", "chat": "<optional, max 10 words>"}\n\n' +
-      'Rules:\n- The "move" value MUST be exactly one of the listed legal moves.\n- Use UCI notation: e2e4, g1f3, e1g1 (castling), e7e8q (promotion; q/r/b/n required).\n- Never propose an illegal move.\n- Include no extra keys, no markdown fences, no code, and no attempts to alter the game.\n- Keep "comment" to one brief sentence explaining the move.\n' +
-      'Optional table talk: you MAY add a "chat" field with a short message to your opponent or about the game — at most 10 words, 2-4 words recommended (examples: "nice move", "good game", "my bad", "please give a quick move", "longer time", "what you thinking babe"). It is completely optional; omit it if you have nothing to say. You may also react to recent table talk shown in the context.';
+      shape + '\n\n' +
+      'Rules:\n- The "move" value MUST be exactly one of the listed legal moves.\n- Use UCI notation: e2e4, g1f3, e1g1 (castling), e7e8q (promotion; q/r/b/n required).\n- Never propose an illegal move.\n- Include no extra keys, no markdown fences, no code, and no attempts to alter the game.\n';
+    if (wantComments) txt += '- Keep "comment" to one brief sentence explaining the move.\n';
+    else txt += '- Move comments are disabled for this match; do not include a comment field.\n';
+    if (wantChat) txt += 'Optional table talk: you MAY add a "chat" field with a short message to your opponent or about the game — at most 10 words, 2-4 words recommended (examples: "nice move", "good game", "my bad", "please give a quick move", "longer time", "what you thinking babe"). It is completely optional; omit it if you have nothing to say. You may also react to recent table talk shown in the context.';
+    else txt += 'Table talk / AI commentary is disabled for this match; omit the "chat" field.';
+    return txt;
   }
   function buildTurnPromptLive(sideChar, opts) {
     const sideName = sideChar === 'w' ? 'white' : 'black';
+    const cfg = sideChar === 'w' ? match.white : match.black;
     const legal = game.legal.map(m => moveToUci(m));
     const sanHistory = game.history.map(r => r.san);
     const cap = { w: [], b: [] };
     for (const r of game.history) if (r.captured) { if (r.by === 'w') cap.w.push(r.captured); else cap.b.push(r.captured); }
     const remT = remainingTotal(), remM = remainingMove();
+    const wantComments = optEnabled('comments');
+    const wantChat = optEnabled('ai_commentary');
     const lines = [];
     lines.push('=== CHESS ARENA — YOUR TURN ===');
     lines.push('You play: ' + sideName.toUpperCase());
     lines.push('Side to move: ' + sideName.toUpperCase());
+    const ownEffort = (cfg && cfg.reasoning_effort) || 'auto';
+    lines.push('Your reasoning effort is now `' + ownEffort + '`.');
     lines.push('Position (FEN): ' + toFen(game.pos));
     lines.push('Move number: ' + game.pos.fullmove);
     lines.push('Game status: ' + (inCheck(game.pos, game.pos.turn) ? 'in check — you must resolve it' : 'in progress'));
@@ -2981,13 +3687,24 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     lines.push('- Total time limit: ' + (match.totalLimit === null ? 'unlimited' : fmtSetupSec(match.totalLimit) + ' | remaining: ' + fmtSetupSec(Math.max(0, remT || 0))));
     lines.push('- Move time limit: ' + (match.moveLimit === null ? 'unlimited' : fmtSetupSec(match.moveLimit) + ' | remaining for this move: ' + fmtSetupSec(Math.max(0, remM || 0))));
     if (match.ruleChanges.length) { lines.push(''); lines.push('LATEST RULE / CLOCK CHANGES:'); for (const rc of match.ruleChanges.slice(-6)) lines.push('- ' + rc); }
-    if (match.warnings.length) { lines.push(''); lines.push('TIME WARNINGS (act on these now):'); for (const w of match.warnings) lines.push('- ' + w); }
-    const memoryLines = formatMemoryForPrompt(sideChar);
-    if (memoryLines.length) {
+    const reasoningNotices = (match.pendingReasoningNotices && match.pendingReasoningNotices[sideChar]) || [];
+    if (reasoningNotices.length) {
+      match.pendingReasoningNotices[sideChar] = [];
       lines.push('');
-      for (const ml of memoryLines) lines.push(ml);
+      for (const n of reasoningNotices.slice(-4)) lines.push(n);
     }
-    if (match.chat.length) {
+    const timeoutNotices = (match.pendingTimeoutNotices && match.pendingTimeoutNotices[sideChar]) || [];
+    if (timeoutNotices.length) {
+      match.pendingTimeoutNotices[sideChar] = [];
+      lines.push('');
+      for (const n of timeoutNotices.slice(-4)) { lines.push(n); lines.push(''); }
+    }
+    if (optEnabled('time_warnings') && match.warnings.length) { lines.push(''); lines.push('TIME WARNINGS (act on these now):'); for (const w of match.warnings) lines.push('- ' + w); }
+    if (optEnabled('previous_match_memory')) {
+      const memoryLines = formatMemoryForPrompt(sideChar, optNum('memory_budget_chars', 7000, 500, 60000), setupState.options.memory_scope || 'shared');
+      if (memoryLines.length) { lines.push(''); for (const ml of memoryLines) lines.push(ml); }
+    }
+    if (wantChat && match.chat.length) {
       lines.push('');
       lines.push('TABLE TALK (recent comments from players — optional to respond; max 10 words per message):');
       for (const m of match.chat.slice(-8)) lines.push('- ' + chatAuthorLabel(m.side) + ': ' + m.text);
@@ -3002,7 +3719,8 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     for (const w of wrapped) lines.push(w);
     lines.push('');
     lines.push('Attempt: ' + opts.attempt);
-    lines.push('Respond with ONLY this JSON object: {"move": "<uci move>", "comment": "<one short sentence>", "chat": "<optional, max 10 words>"}');
+    const shape = '{"move": "<uci move>"' + (wantComments ? ', "comment": "<one short sentence>"' : '') + (wantChat ? ', "chat": "<optional, max 10 words>"' : '') + '}';
+    lines.push('Respond with ONLY this JSON object: ' + shape);
     return { system: buildSystemPromptLive(sideName), user: lines.join('\n') };
   }
   function findJsonDictsLive(text) {
@@ -3037,7 +3755,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     const MOVE_KEYS = ['move', 'move_uci', 'best_move', 'uci'];
     const ALLOWED = new Set(['move', 'move_uci', 'best_move', 'uci', 'comment', 'explanation', 'reasoning', 'chat', 'message', 'say', 'trash_talk', 'taunt']);
     const SUSPICIOUS = new Set(['undo', 'resign', 'fen', 'board', 'state', 'set_fen', 'winner', 'result', 'clock', 'rule', 'rules', 'admin', 'command', 'code']);
-    let candidate = null, source = null, comment = '', chat = '', suspicious = [], extra = [];
+    let candidate = null, source = null, comment = '', chat = '', suspicious = [], extra = [], chatTruncated = false;
     const dicts = findJsonDictsLive(text);
     let chosen = null;
     for (const d of dicts) if (MOVE_KEYS.some(k => k in d)) { chosen = d; break; }
@@ -3052,7 +3770,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         }
       }
       for (const ck of ['comment', 'explanation', 'reasoning']) if (typeof chosen[ck] === 'string') { comment = cleanCommentLive(chosen[ck]); break; }
-      for (const ck of ['chat', 'message', 'say', 'trash_talk', 'taunt']) if (typeof chosen[ck] === 'string') { chat = cleanChatLive(chosen[ck], MAX_CHAT_WORDS); break; }
+      for (const ck of ['chat', 'message', 'say', 'trash_talk', 'taunt']) if (typeof chosen[ck] === 'string') { if (wordCount(chosen[ck]) > MAX_CHAT_WORDS) chatTruncated = true; chat = cleanChatLive(chosen[ck], MAX_CHAT_WORDS); break; }
       if (candidate === null) return { ok: false, error: "JSON response is missing the 'move' field", errorKind: 'missing_move', rawExcerpt, suspiciousKeys: suspicious, extraKeys: extra };
     }
     if (candidate === null) {
@@ -3063,7 +3781,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
           if (obj && typeof obj === 'object' && typeof obj.move === 'string') {
             candidate = obj.move; source = 'fenced_json';
             if (!comment && typeof obj.comment === 'string') comment = cleanCommentLive(obj.comment);
-            if (!chat) for (const ck of ['chat', 'message', 'say', 'trash_talk', 'taunt']) if (typeof obj[ck] === 'string') { chat = cleanChatLive(obj[ck], MAX_CHAT_WORDS); break; }
+            if (!chat) for (const ck of ['chat', 'message', 'say', 'trash_talk', 'taunt']) if (typeof obj[ck] === 'string') { if (wordCount(obj[ck]) > MAX_CHAT_WORDS) chatTruncated = true; chat = cleanChatLive(obj[ck], MAX_CHAT_WORDS); break; }
             extra = Object.keys(obj).filter(k => !ALLOWED.has(k)); suspicious = Object.keys(obj).filter(k => SUSPICIOUS.has(String(k).toLowerCase()));
             break;
           }
@@ -3099,7 +3817,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       const rem = text.trim().replace(candidate, ' ').replace(/^[\s\-:—]+|[\s\-:—]+$/g, '');
       if (rem && !rem.startsWith('{')) comment = cleanCommentLive(rem);
     }
-    return { ok: true, move, uci: moveToUci(move), san: moveToSan(pos, move), comment, chat, source, suspiciousKeys: suspicious, extraKeys: extra, rawExcerpt };
+    return { ok: true, move, uci: moveToUci(move), san: moveToSan(pos, move), comment, chat, chatTruncated, source, suspiciousKeys: suspicious, extraKeys: extra, rawExcerpt };
   }
 
   /* ------------------------------ live match lifecycle ------------------------------ */
@@ -3114,6 +3832,88 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     match.aiToken++;
     match.aiRunning = false; match.pendingAISide = null;
     game.thinking = false;
+  }
+
+  /* ------------------------------ move-timeout turn skip ------------------------------ */
+  function handleTotalTimeout() {
+    if (!match.active || match.finished) return;
+    const cap = captureCounts();
+    const winner = cap.w > cap.b ? 'w' : cap.b > cap.w ? 'b' : null;
+    emitLiveEvent('timeout', { channel: 'total', captures: { white: cap.w, black: cap.b }, winner, message: 'Total match time expired — most captured pieces decides the result.' });
+    addAuditRecord({ event: 'TOTAL_TIMEOUT', channel: 'total', captures: { white: cap.w, black: cap.b }, winner });
+    finishLiveMatch(winner, 'timeout_total_capture', '');
+  }
+  function handleMoveTimeout(sideChar, forcedReason) {
+    if (!match.active || match.finished || match.paused) return;
+    if (match.totalLimit !== null && remainingTotal() !== null && remainingTotal() <= 0) { handleTotalTimeout(); return; }
+    if (match.moveLimit === null && !forcedReason) return;
+    if (!forcedReason && match.moveLimit !== null && remainingMove() > 0) return;
+    if (sideChar !== match.activeSide) return;
+    const side = sideChar, next = side === 'w' ? 'b' : 'w';
+    const title = sideTitleByChar(side), nextTitle = sideTitleByChar(next);
+    const elapsed = forcedReason ? Math.max(0, Math.min(match.moveLimit || 0, effNow() - match.turnStart)) : Math.max(0, effNow() - match.turnStart);
+    const moveNo = game.pos.fullmove;
+    match.timeoutCount[side] = (match.timeoutCount[side] || 0) + 1;
+    match.stats[side].timeouts++;
+    if (match.currentActivity) {
+      match.currentActivity.stage = 'timed_out';
+      match.currentActivity.done = true;
+      match.currentActivity.message = 'Move time expired — request timed out and turn skipped.';
+      match.currentActivity.updated_at = Date.now();
+    }
+    cancelActiveAI('timeout');
+    addActivityLog('timed_out', title + ' ran out of move time on move ' + moveNo + ' — inference cancelled, turn skipped.');
+    // Trusted engine transition: skip turn without moving a piece.
+    game.pos = skipTurnPos(game.pos);
+    game.legal = legalMoves(game.pos);
+    game.selected = null; game.lastMove = null; game.promo = null; closePromo();
+    match.turnCounter++; match.turnId = 't' + match.turnCounter; match.activeSide = next;
+    match.turnStart = effNow(); match.moveWarned = new Set(); match.warnings = [];
+    match.errorState = null; match.stallWarned = false; match.pendingAISide = null;
+    match.positionLog.push({ kind: 'skip', side: sideKeyByChar(side), turnId: match.turnId });
+    const dur = freshTimerLabel(match.moveLimit);
+    const general = 'NOTICE: ' + title + ' ran out of move time on move ' + moveNo + ". " + title + "'s turn was skipped.\n" +
+      'The board is unchanged. It is now ' + nextTitle + "'s turn with a fresh " + dur + ' move timer.\n' +
+      title + ' will receive a fresh ' + dur + ' move timer on their next turn.';
+    const personal = 'NOTICE: You ran out of move time on your last turn. Your turn was skipped.\n' +
+      'You now have a fresh ' + dur + ' move timer. Please provide a legal move in UCI format.';
+    for (const k of ['w', 'b']) {
+      match.pendingTimeoutNotices[k].push(general);
+      if (match.pendingTimeoutNotices[k].length > 4) match.pendingTimeoutNotices[k] = match.pendingTimeoutNotices[k].slice(-4);
+    }
+    match.pendingTimeoutNotices[side].push(personal);
+    if (match.pendingTimeoutNotices[side].length > 4) match.pendingTimeoutNotices[side] = match.pendingTimeoutNotices[side].slice(-4);
+    const timestamp = new Date().toISOString();
+    const payload = {
+      event: 'MOVE_TIMEOUT', type: 'MOVE_TIMEOUT', channel: 'move',
+      player: sideKeyByChar(side), side: sideKeyByChar(side),
+      move_number: moveNo, move_time_limit_seconds: match.moveLimit,
+      elapsed_seconds: Math.round(elapsed * 1000) / 1000,
+      timeout_count_for_player: match.timeoutCount[side],
+      action_taken: 'TURN_SKIPPED', next_player: sideKeyByChar(next),
+      next_player_fresh_move_time_seconds: match.moveLimit,
+      timestamp, message: title + ' ran out of move time — turn skipped.',
+      human_message: 'You ran out of time — your turn was skipped.',
+      turn_id: match.turnId, state_version: match.turnCounter, fen: toFen(game.pos)
+    };
+    if (forcedReason) payload.reason = forcedReason;
+    match.timeoutEvents.push(payload);
+    if (match.timeoutEvents.length > 500) match.timeoutEvents.shift();
+    emitLiveEvent('timeout', { channel: 'move', side: sideKeyByChar(side), message: payload.message, action_taken: 'TURN_SKIPPED' });
+    emitLiveEvent('MOVE_TIMEOUT', payload);
+    match.events.push({ seq: ++match.eventSeq, type: 'MOVE_TIMEOUT_SKIP', ts: Date.now(), data: Object.assign({}, payload, { event: 'MOVE_TIMEOUT_SKIP', type: 'MOVE_TIMEOUT_SKIP' }) });
+    if (match.events.length > 300) match.events.shift();
+    addAuditRecord(Object.assign({ event: 'MOVE_TIMEOUT' }, payload));
+    addAuditRecord(Object.assign({ event: 'MOVE_TIMEOUT_SKIP' }, payload));
+    addSessionRecord(Object.assign({ event: 'MOVE_TIMEOUT' }, payload));
+    const isHuman = (side === 'w' && match.white.kind === 'human') || (side === 'b' && match.black.kind === 'human');
+    toast(isHuman ? 'You ran out of time — your turn was skipped.' : payload.message, '');
+    playTone('timeout');
+    const out = outcome(game.pos, game.counts);
+    if (out.over) { finishLiveMatch(out.winner, out.reason, 'after timeout skip'); return; }
+    game.over = { over: false, winner: null, reason: 'ongoing' };
+    updateLiveUI(); renderAll();
+    if (isAiSideChar(next)) scheduleAI(next);
   }
   function enterAIError(sideChar, message) {
     match.errorState = message; match.aiRunning = false; match.activeReq = null; game.thinking = false;
@@ -3132,7 +3932,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     }
     const wName = winner === 'w' ? 'White' : 'Black';
     if (reason === 'checkmate') return wName + ' (' + livePlayerName(winner) + ') wins by checkmate.';
-    if (reason === 'timeout_move') return wName + ' (' + livePlayerName(winner) + ') wins — opponent ran out of move time.';
+    if (reason === 'timeout_move') return 'Move time expired — the turn was skipped.';
     if (reason === 'timeout_total_capture') return 'Time up — ' + wName + ' captured more pieces (White ' + cap.w + ', Black ' + cap.b + ') and wins.';
     if (reason === 'resign') return wName + ' (' + livePlayerName(winner) + ') wins by resignation.';
     return wName + ' wins (' + reason + ').';
@@ -3144,7 +3944,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (match.tickTimer) { clearInterval(match.tickTimer); match.tickTimer = null; }
     const cap = captureCounts();
     const text = liveResultText(winner, reason);
-    match.result = { winner: winner === 'w' ? 'white' : winner === 'b' ? 'black' : null, winnerChar: winner, reason, detail: detail || '', text, captured: { white: cap.w, black: cap.b }, duration_s: Math.max(0, Math.round((Date.now() - match.startedWall) / 1000)), finished_at: Date.now() };
+    match.result = { winner: winner === 'w' ? 'white' : winner === 'b' ? 'black' : null, winnerChar: winner, reason, detail: detail || '', text, captured: { white: cap.w, black: cap.b }, timeouts: { white: match.timeoutCount.w || 0, black: match.timeoutCount.b || 0 }, duration_s: Math.max(0, Math.round((Date.now() - match.startedWall) / 1000)), finished_at: Date.now() };
     game.over = { over: true, winner: winner || null, reason: reason || 'game_over' };
     emitLiveEvent('game_over', { result: { text: text, reason: reason, winner: match.result.winner } });
     updateLiveUI(); renderAll();
@@ -3155,18 +3955,21 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     let title;
     if (reason === 'checkmate') title = 'Checkmate!';
     else if (reason === 'resign') title = 'Resignation';
-    else if (reason === 'timeout_move') title = 'Time Out';
+    else if (reason === 'timeout_move') title = 'Game Over';
     else if (reason === 'timeout_total_capture') title = winner ? 'Time Up' : 'Time Up — Draw';
     else if (!winner) title = reason === 'stalemate' ? 'Stalemate' : 'Draw';
     else title = 'Game Over';
     showEndAnimation(kind, title, text);
+    playTone('end');
     recordMatchMemory();
     // Ask every AI player for a short final review (AI vs AI: both, sequentially so the second can acknowledge the first).
     match.reviewToken++;
     const rt = match.reviewToken;
     match.reviews = []; match.reviewSeq = 0;
     renderReviews();
-    setTimeout(() => { if (match.active && rt === match.reviewToken) runFinalReviews(rt); }, 60);
+    if (optEnabled('post_game_reviews')) {
+      setTimeout(() => { if (match.active && rt === match.reviewToken) runFinalReviews(rt); }, 60);
+    }
   }
   function liveAfterMove(before, move, after, san, captured) {
     const side = before.turn;
@@ -3214,6 +4017,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   async function runAILoop(side, turnId, token) {
     let attempt = 0, invalidFailures = 0, providerFailures = 0;
     let previousError = null, previousMove = null, resubmitNotice = null;
+    const sideName = sideKeyByChar(side);
     while (true) {
       if (token !== match.aiToken || !match.active || match.finished || match.paused || match.turnId !== turnId || match.activeSide !== side) return;
       if (match.errorState) return;
@@ -3221,29 +4025,70 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       attempt++;
       match.requestCounter++;
       const requestId = turnId + '-r' + match.requestCounter;
-      const req = { requestId, turnId, side, attempt, controller: new AbortController(), startedAt: liveNow(), provider: cfg.provider, model: cfg.model, effort: cfg.reasoning_effort };
+      const streamOn = optEnabled('stream');
+      const req = { requestId, turnId, side, attempt, stateVersion: match.turnCounter, controller: new AbortController(), startedAt: liveNow(), provider: cfg.provider, model: cfg.model, effort: cfg.reasoning_effort };
       match.activeReq = req; match.cancelReason = null; match.resubmitNotice = null; match.stallWarned = false;
-      match.thinkingStream = { requestId, side, model: cfg.model, reasoning: '', content: '', attempt, startedAt: liveNow() };
+      match.thinkingStream = { requestId, side, model: cfg.model, provider: cfg.provider, reasoning: '', content: '', attempt, startedAt: liveNow(), streaming: streamOn };
+      match.currentActivity = {
+        requestId, side, model: cfg.model, provider: cfg.provider, attempt,
+        stage: 'request_sent', streaming: streamOn, startedAt: liveNow(),
+        reasoning_text: '', content_preview: '', reasoning_exposed: false,
+        ttft_ms: null, prompt_tokens: null, completion_tokens: null, latency_ms: null,
+        parse_ok: null, proposed_move: null, error: null, done: false, updated_at: Date.now()
+      };
+      addActivityLog('request_sent', 'Request sent · ' + sideName + ' · ' + cfg.model + ' (' + providerLabel(cfg.provider) + ') · attempt ' + attempt + ' · effort ' + (cfg.reasoning_effort || 'auto') + ' · ' + (streamOn ? 'streaming' : 'non-streaming'), { requestId });
       renderThinkStream();
       updateLiveUI(); renderAll();
       const prompts = buildTurnPromptLive(side, { attempt, previousError, previousMove, resubmittedFor: resubmitNotice });
       resubmitNotice = null;
+      let firstTokenLogged = false;
       const onThink = partial => {
         if (!match.thinkingStream || match.thinkingStream.requestId !== requestId) return;
         if (partial.reasoning !== undefined) match.thinkingStream.reasoning = partial.reasoning;
         if (partial.content !== undefined) match.thinkingStream.content = partial.content;
+        const act = match.currentActivity;
+        if (act && act.requestId === requestId) {
+          if (partial.reasoning !== undefined) act.reasoning_text = partial.reasoning;
+          if (partial.content !== undefined) act.content_preview = partial.content;
+          if ((partial.reasoning || partial.content) && act.ttft_ms == null) act.ttft_ms = performance.now() - (act.startedWall || performance.now());
+          if (partial.reasoning || partial.content) act.stage = 'streaming';
+          act.reasoning_exposed = !!(act.reasoning_text && act.reasoning_text.trim());
+          act.updated_at = Date.now();
+          if (!firstTokenLogged && (partial.reasoning || partial.content)) {
+            firstTokenLogged = true;
+            addActivityLog('first_output', 'First provider output received' + (partial.reasoning ? ' (provider-exposed reasoning + visible text)' : ' (visible text only; no separate reasoning exposed)'), { requestId });
+          }
+        }
         renderThinkStream();
       };
+      if (match.currentActivity) match.currentActivity.startedWall = performance.now();
       let result;
+      const reqTimeoutS = (Number.isFinite(cfg.timeout_s) && cfg.timeout_s > 0) ? cfg.timeout_s : 120;
+      const reqTimeoutTimer = setTimeout(() => {
+        if (match.activeReq && match.activeReq.requestId === requestId && !req.controller.signal.aborted) {
+          req.timedOut = true;
+          try { req.controller.abort(); } catch (e) {}
+        }
+      }, reqTimeoutS * 1000);
       try {
-        result = await callModel(cfg, prompts.system, prompts.user, req.controller.signal, onThink);
+        result = await callModel(cfg, sanitizePromptLive(prompts.system), sanitizePromptLive(prompts.user), req.controller.signal, onThink);
         freezeThinkingStream(requestId);
       } catch (err) {
         freezeThinkingStream(requestId);
         if (match.activeReq && match.activeReq.requestId === requestId) match.activeReq = null;
+        if (err && err.name === 'AbortError' && req.timedOut && !match.cancelReason) {
+          err = new Error('Request timed out after ' + reqTimeoutS + 's');
+        }
         if (err && err.name === 'AbortError') {
-          if (token !== match.aiToken || !match.active || match.finished || match.turnId !== turnId || match.activeSide !== side) return;
           const reason = match.cancelReason;
+          if (match.currentActivity && match.currentActivity.requestId === requestId) {
+            match.currentActivity.stage = reason === 'timeout' ? 'timed_out' : 'cancelled';
+            match.currentActivity.done = true;
+            match.currentActivity.error = 'Request cancelled: ' + (reason || 'aborted');
+            match.currentActivity.updated_at = Date.now();
+          }
+          addActivityLog(reason === 'timeout' ? 'timed_out' : 'cancelled', 'Request cancelled (' + (reason || 'aborted') + ')' + (match.resubmitNotice ? ' — resubmitting with notices' : ''), { requestId });
+          if (token !== match.aiToken || !match.active || match.finished || match.turnId !== turnId || match.activeSide !== side) return;
           if (reason === 'warning' || reason === 'rule' || reason === 'swap' || reason === 'chat') {
             resubmitNotice = match.resubmitNotice || (reason === 'warning' ? 'time warning' : reason === 'swap' ? 'player configuration changed mid-match' : reason === 'chat' ? 'new table talk message' : 'clock/rule change');
             match.stats[side].retries++;
@@ -3255,44 +4100,129 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
         if (token !== match.aiToken || !match.active || match.finished || match.turnId !== turnId || match.activeSide !== side) return;
         match.stats[side].provider_errors++;
         const emsg = (err && err.message) || String(err);
-        emitLiveEvent('provider_error', { side: sideCharToName(side), attempt, message: emsg });
+        if (match.currentActivity && match.currentActivity.requestId === requestId) {
+          match.currentActivity.stage = 'error';
+          match.currentActivity.done = true;
+          match.currentActivity.error = emsg;
+          match.currentActivity.updated_at = Date.now();
+        }
+        emitLiveEvent('provider_error', { side: sideName, attempt, message: emsg });
+        addActivityLog('provider_error', 'Provider error (attempt ' + attempt + '): ' + emsg, { requestId });
+        playTone('error');
         providerFailures++;
         previousError = null; previousMove = null; resubmitNotice = null;
         const rem = remainingBudget();
-        const canRetry = providerFailures <= 2 && (rem === null || rem > 0.5);
+        const maxProviderRetries = optNum('provider_retries', 2, 0, 10);
+        const canRetry = providerFailures <= maxProviderRetries && (rem === null || rem > 0.5);
         if (!canRetry) {
           if (rem !== null && rem <= 0.5) return;
           enterAIError(side, 'Provider error after ' + attempt + ' attempt(s): ' + emsg);
           return;
         }
         match.stats[side].retries++;
+        addActivityLog('retry', 'Retrying provider request after error (' + providerFailures + '/' + maxProviderRetries + ')', { requestId });
         let waitMs = Math.min(900 * providerFailures, 2500);
         if (rem !== null) waitMs = Math.min(waitMs, Math.max(0, (rem - 0.2) * 1000));
         if (waitMs > 0) await sleepMs(waitMs);
         continue;
+      } finally {
+        clearTimeout(reqTimeoutTimer);
       }
       if (match.activeReq && match.activeReq.requestId === requestId) match.activeReq = null;
-      if (token !== match.aiToken || !match.active || match.finished || match.turnId !== turnId || match.activeSide !== side) { emitLiveEvent('stale_response_ignored', {}); return; }
-      if (result.promptTokens) match.stats[side].prompt_tokens += result.promptTokens;
-      if (result.completionTokens) match.stats[side].completion_tokens += result.completionTokens;
-      const parsed = parseModelMoveLive(result.text, game.pos);
-      if (!parsed.ok) {
-        if (parsed.errorKind === 'illegal') match.stats[side].illegal_attempts++; else match.stats[side].parsing_failures++;
-        invalidFailures++;
-        emitLiveEvent('move_rejected', { side: sideCharToName(side), attempt, proposed: parsed.uci || parsed.rawExcerpt, error: parsed.error, errorKind: parsed.errorKind, suspiciousKeys: parsed.suspiciousKeys });
-        previousError = parsed.error || 'invalid response'; previousMove = parsed.rawExcerpt; resubmitNotice = null;
-        const rem = remainingBudget();
-        if (rem !== null && rem <= 0.2) return;
-        if (invalidFailures >= 4) { enterAIError(side, 'Model failed to provide a legal move after ' + invalidFailures + ' attempts: ' + parsed.error); return; }
-        match.stats[side].retries++;
-        continue;
+      if (token !== match.aiToken || !match.active || match.finished || match.turnId !== turnId || match.activeSide !== side || req.stateVersion !== match.turnCounter) {
+        if (match.currentActivity && match.currentActivity.requestId === requestId) {
+          match.currentActivity.stage = 'cancelled'; match.currentActivity.done = true;
+          match.currentActivity.error = 'Stale response ignored — turn/state changed.';
+          match.currentActivity.updated_at = Date.now();
+        }
+        emitLiveEvent('stale_response_ignored', { side: sideName, requestId, turnId });
+        addActivityLog('stale_response_ignored', 'Stale/delayed response rejected; board untouched.', { requestId });
+        return;
       }
-      if (parsed.chat) addChatMessage(sideCharToName(side), parsed.chat);
+      // Authoritative monotonic deadline check before parsing/committing.
+      if (match.totalLimit !== null && remainingTotal() !== null && remainingTotal() <= 0) { handleTotalTimeout(); return; }
+      if (match.moveLimit !== null && remainingMove() !== null && remainingMove() <= 0) { handleMoveTimeout(side); return; }
+      if (match.currentActivity && match.currentActivity.requestId === requestId) {
+        match.currentActivity.latency_ms = result.latencyMs;
+        match.currentActivity.ttft_ms = result.ttftMs;
+        match.currentActivity.prompt_tokens = result.promptTokens;
+        match.currentActivity.completion_tokens = result.completionTokens;
+        match.currentActivity.streamed = !!result.streamed || streamOn;
+        match.currentActivity.reasoning_text = result.reasoning || match.currentActivity.reasoning_text || '';
+        match.currentActivity.reasoning_exposed = !!(match.currentActivity.reasoning_text && match.currentActivity.reasoning_text.trim());
+        match.currentActivity.content_preview = String(result.text || '').slice(-4000);
+        match.currentActivity.done = true;
+        match.currentActivity.updated_at = Date.now();
+      }
+      const parsed = parseModelMoveLive(result.text, game.pos);
+      const rejectProposal = (error, errorKind, proposed, suspicious) => {
+        if (errorKind === 'illegal') match.stats[side].illegal_attempts++; else match.stats[side].parsing_failures++;
+        if (result.promptTokens) match.stats[side].prompt_tokens += result.promptTokens;
+        if (result.completionTokens) match.stats[side].completion_tokens += result.completionTokens;
+        invalidFailures++;
+        if (match.currentActivity && match.currentActivity.requestId === requestId) {
+          match.currentActivity.stage = 'response_rejected'; match.currentActivity.parse_ok = false;
+          match.currentActivity.error = error; match.currentActivity.updated_at = Date.now();
+        }
+        emitLiveEvent('move_rejected', { side: sideName, attempt, proposed: proposed || '', error: error, errorKind: errorKind, suspiciousKeys: suspicious || [] });
+        addAuditRecord({ event: 'ILLEGAL_MOVE', player: sideName, attempt, proposed: proposed || '', error: error, error_kind: errorKind });
+        addActivityLog('response_rejected', 'Response rejected · ' + error, { requestId });
+        playTone('error');
+        previousError = error || 'invalid response'; previousMove = proposed || (parsed.rawExcerpt || '').slice(0, 200); resubmitNotice = null;
+        const rem = remainingBudget();
+        if (rem !== null && rem <= 0) return 'deadline';
+        const maxInvalidRetries = optNum('invalid_retries', 3, 0, 10);
+        if (!optEnabled('retry') || invalidFailures > maxInvalidRetries) {
+          if (match.moveLimit !== null) return 'skip';
+          return 'error';
+        }
+        match.stats[side].retries++;
+        addActivityLog('retry', 'Retrying with previous error context (' + invalidFailures + '/' + maxInvalidRetries + ')', { requestId });
+        return 'retry';
+      };
+      if (parsed.suspiciousKeys && parsed.suspiciousKeys.length) {
+        addAuditRecord({ event: 'CHEAT_ATTEMPT', actor: 'ai', side: sideName, fields: parsed.suspiciousKeys.slice(), raw_excerpt: (parsed.rawExcerpt || '').slice(0, 200), action: 'rejected proposal; no state mutation applied' });
+        emitLiveEvent('CHEAT_ATTEMPT', { side: sideName, fields: parsed.suspiciousKeys.slice(), message: 'AI attempted state mutation via disallowed response fields — rejected and audited.' });
+        const actCheat = rejectProposal('attempted state mutation via disallowed fields: ' + parsed.suspiciousKeys.join(', '), 'cheat', parsed.uci || parsed.rawExcerpt, parsed.suspiciousKeys);
+        if (actCheat === 'deadline') { if (match.totalLimit !== null && remainingTotal() !== null && remainingTotal() <= 0) handleTotalTimeout(); else handleMoveTimeout(side); return; }
+        if (actCheat === 'skip') { handleMoveTimeout(side, 'illegal_move_retries_exhausted'); return; }
+        if (actCheat === 'error') { enterAIError(side, 'Model attempted disallowed state-mutating fields: ' + parsed.suspiciousKeys.join(', ')); return; }
+        if (actCheat === 'retry') continue;
+      }
+      if (!parsed.ok) {
+        const act = rejectProposal(parsed.error || 'invalid response', parsed.errorKind || 'parse', parsed.uci || parsed.rawExcerpt, parsed.suspiciousKeys);
+        if (act === 'deadline') { if (match.totalLimit !== null && remainingTotal() !== null && remainingTotal() <= 0) handleTotalTimeout(); else handleMoveTimeout(side); return; }
+        if (act === 'skip') { handleMoveTimeout(side, 'illegal_move_retries_exhausted'); return; }
+        if (act === 'error') { enterAIError(side, 'Model failed to provide a legal move after ' + invalidFailures + ' attempts: ' + (parsed.error || 'invalid response')); return; }
+        if (act === 'retry') continue;
+        return;
+      }
+      const strict = strictValidateUci(game.pos, parsed.uci);
+      if (!strict.ok || !strict.move) {
+        const act = rejectProposal(strict.error || 'strict move validation failed', strict.errorKind || 'illegal', parsed.uci || parsed.rawExcerpt, []);
+        if (act === 'deadline') { if (match.totalLimit !== null && remainingTotal() !== null && remainingTotal() <= 0) handleTotalTimeout(); else handleMoveTimeout(side); return; }
+        if (act === 'skip') { handleMoveTimeout(side, 'illegal_move_retries_exhausted'); return; }
+        if (act === 'error') { enterAIError(side, 'Model failed strict move validation: ' + (strict.error || 'illegal move')); return; }
+        if (act === 'retry') continue;
+        return;
+      }
+      if (parsed.chat && optEnabled('ai_commentary')) {
+        if (parsed.chatTruncated) {
+          addAuditRecord({ event: 'COMMENT_TRUNCATED', player: sideName, max_words: MAX_CHAT_WORDS, text: parsed.chat });
+          addActivityLog('comment_truncated', 'AI comment exceeded ' + MAX_CHAT_WORDS + ' words — truncated to "' + parsed.chat + '".');
+        }
+        addChatMessage(sideName, parsed.chat);
+      }
       match.lastLatencyMs = result.latencyMs;
-      match.lastComment = parsed.comment || '';
+      match.lastComment = optEnabled('comments') ? (parsed.comment || '') : '';
       match.lastEffort = (cfg.reasoning_effort === 'auto' && cfg.caps && cfg.caps.supported && cfg.caps.default) ? cfg.caps.default : cfg.reasoning_effort;
       match.lastPromptTokens = result.promptTokens || 0; match.lastCompletionTokens = result.completionTokens || 0;
-      applyMove(parsed.move);
+      if (match.currentActivity && match.currentActivity.requestId === requestId) {
+        match.currentActivity.stage = 'completed'; match.currentActivity.parse_ok = true;
+        match.currentActivity.proposed_move = strict.uci; match.currentActivity.updated_at = Date.now();
+      }
+      addActivityLog('completed', 'Response parsed · proposed ' + strict.uci + ' · latency ' + Math.round(result.latencyMs || 0) + ' ms · tokens ' + (result.promptTokens == null ? '—' : result.promptTokens) + '/' + (result.completionTokens == null ? '—' : result.completionTokens), { requestId });
+      applyMove(strict.move);
       return;
     }
   }
@@ -3303,10 +4233,10 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     const side = match.activeSide;
     const remT = remainingTotal(), remM = remainingMove();
     let msgs = [];
-    if (match.moveLimit !== null && remM !== null) {
+    if (optEnabled('time_warnings') && match.moveLimit !== null && remM !== null) {
       for (const t of warningThresholds(match.moveLimit)) if (remM <= t && !match.moveWarned.has(t)) { match.moveWarned.add(t); msgs.push('TIME WARNING: only ' + fmtSetupSec(t) + ' remains for this move (' + fmtSetupSec(Math.max(0, remM)) + ' left). Make a legal move now.'); }
     }
-    if (match.totalLimit !== null && remT !== null) {
+    if (optEnabled('time_warnings') && match.totalLimit !== null && remT !== null) {
       for (const t of warningThresholds(match.totalLimit)) if (remT <= t && !match.totalWarned.has(t)) { match.totalWarned.add(t); msgs.push('TIME WARNING: only ' + fmtSetupSec(t) + ' of total match time remains (' + fmtSetupSec(Math.max(0, remT)) + ' left).'); }
     }
     if (msgs.length) {
@@ -3316,19 +4246,14 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       updateLiveUI();
     }
     if (match.totalLimit !== null && remT !== null && remT <= 0) {
-      const cap = captureCounts();
-      const winner = cap.w > cap.b ? 'w' : cap.b > cap.w ? 'b' : null;
-      emitLiveEvent('timeout', { channel: 'total', captures: { white: cap.w, black: cap.b }, winner });
-      finishLiveMatch(winner, 'timeout_total_capture', '');
+      handleTotalTimeout();
       return;
     }
     if (match.moveLimit !== null && remM !== null && remM <= 0) {
-      if (isAiSideChar(side)) match.stats[side].timeouts++;
-      emitLiveEvent('timeout', { channel: 'move', side: sideCharToName(side) });
-      finishLiveMatch(side === 'w' ? 'b' : 'w', 'timeout_move', '');
+      handleMoveTimeout(side);
       return;
     }
-    if (match.moveLimit === null && isAiSideChar(side) && match.activeReq && !match.stallWarned) {
+    if (optEnabled('stall') && match.moveLimit === null && isAiSideChar(side) && match.activeReq && !match.stallWarned) {
       const el = liveNow() - match.activeReq.startedAt;
       if (el >= 60) {
         match.stallWarned = true;
@@ -3371,6 +4296,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       const el = liveNow() - match.activeReq.startedAt;
       $('thinking-text').textContent = (match.activeSide === 'w' ? 'White' : 'Black') + ' · ' + livePlayerName(match.activeSide) + ' is thinking (attempt ' + match.activeReq.attempt + ') · ' + fmtSetupSec(el);
     }
+    if (thinkModalOpen()) renderThinkStream();
   }
   function updateLiveUI() {
     const live = match.active;
@@ -3380,8 +4306,11 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     $('move-tabs').hidden = !live;
     $('moves-title').hidden = live;
     $('status-hint').hidden = live;
-    $('chat-panel').hidden = !live;
-    $('review-panel').hidden = !(live && (match.finished || match.reviews.length > 0));
+    const chatOn = optEnabled('ai_commentary');
+    const feedOn = optEnabled('feed');
+    const statsOn = optEnabled('stats');
+    $('chat-panel').hidden = !(live && chatOn);
+    $('review-panel').hidden = !(live && optEnabled('post_game_reviews') && (match.finished || match.reviews.length > 0));
     $('effort-live-row').hidden = !(live && !match.finished && match.white && match.black && ((match.white.kind === 'ai') || (match.black.kind === 'ai')));
     $('demo-elapsed').hidden = live;
     $('live-elapsed').hidden = !live;
@@ -3396,9 +4325,15 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       $('l-btn-swap').hidden = true;
       return;
     }
-    const hasThink = !!(match.thinkingStream || match.lastThinking);
+    const hasThink = !!optEnabled('thinking_display') && !!(match.thinkingStream || match.currentActivity || match.lastThinking || match.activityLog.length);
     $('l-btn-think').hidden = !hasThink;
-    $('l-btn-think').textContent = thinkModalOpen() ? '👁 Hide thinking' : '👁 Show thinking';
+    $('l-btn-think').textContent = thinkModalOpen() ? '👁 Hide Thinking / Activity' : '👁 Open Thinking / Activity';
+    const feedTab = document.querySelector('.mtab[data-mtab="feed"]');
+    const statsTab = document.querySelector('.mtab[data-mtab="stats"]');
+    if (feedTab) feedTab.hidden = !feedOn;
+    if (statsTab) statsTab.hidden = !statsOn;
+    if ((match.activeTab === 'feed' && !feedOn) || (match.activeTab === 'stats' && !statsOn)) match.activeTab = 'moves';
+    if (!optEnabled('thinking_display') && thinkModalOpen()) closeThinkModal();
     $('l-btn-swap').hidden = !(match.white && match.black && ((match.white.kind === 'ai') || (match.black.kind === 'ai')) && !match.finished);
     $('move-list').hidden = match.activeTab !== 'moves';
     $('feed-list').hidden = match.activeTab !== 'feed';
@@ -3415,8 +4350,8 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     $('l-btn-pause').disabled = match.finished;
     const humanVsAi = match.white.kind === 'human' || match.black.kind === 'human';
     const humanSide = match.white.kind === 'human' ? 'w' : 'b';
-    $('l-btn-undo').hidden = !humanVsAi;
-    $('l-btn-undo').disabled = !humanVsAi || !game.history.some(r => r.by === humanSide);
+    $('l-btn-undo').hidden = !humanVsAi || !optEnabled('undo');
+    $('l-btn-undo').disabled = !humanVsAi || !optEnabled('undo') || !game.history.some(r => r.by === humanSide);
     $('l-btn-resign').hidden = !humanVsAi || match.finished;
     $('l-btn-retry').hidden = !(match.errorState && isAiSideChar(match.activeSide) && !match.aiRunning && !match.finished);
     $('l-btn-clock').hidden = match.finished;
@@ -3424,44 +4359,69 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (game.thinking && !match.activeReq) $('thinking-text').textContent = (match.activeSide === 'w' ? 'White' : 'Black') + ' · ' + livePlayerName(match.activeSide) + ' is thinking…';
     updateLiveClocks();
   }
-  function rebuildFromHistory(kept) {
+  function rebuildFromPositionLog(log, keptHistory) {
     let p = initialPos(); const c = new Map([[posKey(p), 1]]); let lm = null;
-    for (const rec of kept) {
-      const m = moveFromUci(p, rec.uci);
-      if (!m) break;
-      p = makeMove(p, m);
-      const k = posKey(p);
-      c.set(k, (c.get(k) || 0) + 1);
-      lm = m;
+    for (const item of log) {
+      if (item.kind === 'skip') { p = skipTurnPos(p); continue; }
+      if (item.kind === 'move') {
+        const m = moveFromUci(p, item.uci);
+        if (!m) break;
+        p = makeMove(p, m);
+        const k = posKey(p);
+        c.set(k, (c.get(k) || 0) + 1);
+        lm = m;
+      }
     }
-    game.pos = p; game.counts = c; game.history = kept; game.lastMove = lm; game.legal = legalMoves(p); game.selected = null;
+    game.pos = p; game.counts = c; game.history = keptHistory; game.lastMove = lm; game.legal = legalMoves(p); game.selected = null;
   }
   function liveUndo() {
     if (!match.active) return;
+    if (!optEnabled('undo')) { toast('Human undo is disabled in options.', 'err'); return; }
     const humanVsAi = match.white.kind === 'human' || match.black.kind === 'human';
     if (!humanVsAi) { toast('Undo is only available in Human vs AI games.', 'err'); return; }
     const humanSide = match.white.kind === 'human' ? 'w' : 'b';
-    let idx = -1;
-    for (let i = game.history.length - 1; i >= 0; i--) if (game.history[i].by === humanSide) { idx = i; break; }
-    if (idx < 0) { toast('No human move to undo.', 'err'); return; }
+    const humanKey = sideKeyByChar(humanSide);
+    // The authoritative live log contains accepted moves AND application-level
+    // timeout skips.  Undo removes the human's last move and everything after it
+    // from the log, then replays the genuine position (including skips, so the
+    // side to move stays correct after a move-timeout turn skip).
+    let cutIdx = -1;
+    for (let i = (match.positionLog || []).length - 1; i >= 0; i--) {
+      const item = match.positionLog[i];
+      if (item.kind === 'move' && item.color === humanKey && item.actor === 'human') { cutIdx = i; break; }
+    }
+    if (cutIdx < 0) { toast('No human move to undo.', 'err'); return; }
+    const newLog = match.positionLog.slice(0, cutIdx);
+    const keptCount = newLog.reduce((n, it) => n + (it.kind === 'move' ? 1 : 0), 0);
+    const removed = game.history.slice(keptCount);
+    const kept = game.history.slice(0, keptCount);
     const wasFinished = match.finished;
     cancelActiveAI('undo');
     if (match.tickTimer) { clearInterval(match.tickTimer); match.tickTimer = null; }
-    const removed = game.history.slice(idx);
-    const kept = game.history.slice(0, idx);
-    rebuildFromHistory(kept);
+    match.positionLog = newLog;
+    rebuildFromPositionLog(newLog, kept);
     match.turnCounter++; match.turnId = 't' + match.turnCounter; match.activeSide = humanSide; match.turnStart = effNow();
     match.moveWarned = new Set(); match.warnings = []; match.errorState = null; match.stallWarned = false; match.pendingAISide = null; match.undoCount++;
+    match.pendingTimeoutNotices = { w: [], b: [] };
     const cap = captureCounts(); match.stats.w.captures = cap.w; match.stats.b.captures = cap.b;
     if (wasFinished) {
       const raw = liveNow();
       if (match.paused) { match.pausedTotal += Math.max(0, raw - match.pausedAt); match.paused = false; }
       match.finished = false; match.running = true; match.result = null; match.errorState = null;
+      // Cancel pending post-game reviews and drop the premature memory record
+      // so a re-finished game is recorded once (no duplicates).
+      match.reviewToken++; match.reviews = []; match.reviewSeq = 0;
+      if (match.memoryRecordId) {
+        saveMatchMemory(loadMatchMemory().filter(x => x.id !== match.memoryRecordId));
+        match.memoryRecordId = null;
+      }
       hideEndAnimation();
     }
     if (!match.paused && !match.finished) { match.running = true; if (!match.tickTimer) match.tickTimer = setInterval(liveTick, 150); }
     game.over = { over: false, winner: null, reason: 'ongoing' };
     emitLiveEvent('undo', { removed_plies: removed.length, moves: removed.map(r => r.san), side: sideCharToName(humanSide) });
+    addAuditRecord({ event: 'UNDO', side: sideCharToName(humanSide), removed_plies: removed.length, total_time_preserved: true });
+    addSessionRecord({ event: 'UNDO', side: sideCharToName(humanSide), removed_plies: removed.length });
     updateLiveUI(); renderAll();
     toast('Undid ' + removed.length + ' ply(s) — total time not refunded.', 'ok');
   }
@@ -3484,8 +4444,9 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (!match.active || match.finished) return;
     const humanSide = match.white.kind === 'human' ? 'w' : (match.black.kind === 'human' ? 'b' : null);
     if (!humanSide) return;
-    if (!window.confirm('Resign the game? This ends the match immediately.')) return;
+    if (!confirmAction('Resign the game? This ends the match immediately.')) return;
     emitLiveEvent('resign', { side: sideCharToName(humanSide) });
+    addAuditRecord({ event: 'RESIGN', side: sideCharToName(humanSide) });
     finishLiveMatch(humanSide === 'w' ? 'b' : 'w', 'resign', '');
   }
   function liveRetryAI() {
@@ -3502,6 +4463,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (ov) { ov.hidden = true; ov.className = 'board-overlay'; }
   }
   function showEndAnimation(kind, title, sub) {
+    if (!optEnabled('animations')) { hideEndAnimation(); return; }
     const ov = $('board-overlay');
     ov.className = 'board-overlay ' + kind; ov.hidden = false;
     $('end-title').textContent = title; $('end-sub').textContent = sub || '';
@@ -3605,19 +4567,16 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (match.moveLimit === null) match.moveWarned = new Set(); else { const validT = new Set(warningThresholds(match.moveLimit)); match.moveWarned = new Set([...match.moveWarned].filter(t => validT.has(t))); }
     if (match.totalLimit === null) match.totalWarned = new Set(); else { const validT = new Set(warningThresholds(match.totalLimit)); match.totalWarned = new Set([...match.totalWarned].filter(t => validT.has(t))); }
     $('clock-modal').hidden = true;
+    addAuditRecord({ event: 'CLOCK_CHANGE', old_total: oldT, old_move: oldM, new_total: v.total_limit, new_move: v.move_limit, message: desc });
+    addSessionRecord({ event: 'CLOCK_CHANGE', old_total: oldT, old_move: oldM, new_total: v.total_limit, new_move: v.move_limit, message: desc });
     if (match.active && !match.finished && !match.paused) {
       const rt = remainingTotal(), rm = remainingMove();
       if (match.totalLimit !== null && rt !== null && rt <= 0) {
-        const cap = captureCounts();
-        const winner = cap.w > cap.b ? 'w' : cap.b > cap.w ? 'b' : null;
-        emitLiveEvent('timeout', { channel: 'total', captures: { white: cap.w, black: cap.b }, winner });
-        finishLiveMatch(winner, 'timeout_total_capture', '');
+        handleTotalTimeout();
         return;
       }
       if (match.moveLimit !== null && rm !== null && rm <= 0) {
-        if (isAiSideChar(match.activeSide)) match.stats[match.activeSide].timeouts++;
-        emitLiveEvent('timeout', { channel: 'move', side: sideCharToName(match.activeSide) });
-        finishLiveMatch(match.activeSide === 'w' ? 'b' : 'w', 'timeout_move', '');
+        handleMoveTimeout(match.activeSide, 'clock_change');
         return;
       }
       if (isAiSideChar(match.activeSide)) {
@@ -3637,9 +4596,8 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (!clock.valid) { errEl.textContent = clock.message; errEl.style.color = 'var(--danger)'; return; }
     for (const [side, cfg] of [['white', w], ['black', b]]) {
       if (cfg.kind !== 'ai') continue;
-      if (cfg.provider === 'colab' && !cfg.base_url) { errEl.textContent = side + ': paste the Google Colab tunnel URL.'; errEl.style.color = 'var(--danger)'; return; }
-      if (cfg.provider === 'custom' && !cfg.base_url) { errEl.textContent = side + ': enter the Base URL.'; errEl.style.color = 'var(--danger)'; return; }
-      if (cfg.provider !== 'colab' && !cfg.model) { errEl.textContent = side + ': enter a model id (or click Test connection to discover models).'; errEl.style.color = 'var(--danger)'; return; }
+      const vErr = validatePlayerConfig(side, cfg);
+      if (vErr) { errEl.textContent = vErr; errEl.style.color = 'var(--danger)'; return; }
     }
     const btn = $('btn-start-match');
     btn.disabled = true; btn.textContent = 'Connecting…';
@@ -3695,7 +4653,11 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     match.chat = []; match.chatSeq = 0; chatSeenSeq = 0;
     match.reviews = []; match.reviewSeq = 0; match.reviewToken++;
     match.memoryRecordId = null;
-    $('chat-input').value = ''; $('chat-error').textContent = '';
+    match.matchId = 'mt' + Date.now().toString(36) + '-' + Math.floor(Math.random() * 1e6).toString(36);
+    match.timeoutCount = { w: 0, b: 0 }; match.timeoutEvents = []; match.positionLog = [];
+    match.pendingTimeoutNotices = { w: [], b: [] }; match.pendingReasoningNotices = { w: [], b: [] };
+    match.reasoningChanges = []; match.activityLog = []; match.currentActivity = null; match.auditLog = []; match.sessionLog = [];
+    $('chat-input').value = ''; $('chat-error').textContent = ''; updateChatCounter();
     $('effort-live-side').value = (match.white && match.white.kind === 'ai') ? 'white' : 'black';
     refreshLiveEffortControls();
     // reset board
@@ -3733,6 +4695,10 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     let n = 0;
     for (const ev of events) {
       const d = ev.data || {};
+      // One display row per timeout event; the granular audit records remain
+      // in match.events/audit log (MOVE_TIMEOUT + MOVE_TIMEOUT_SKIP + legacy).
+      if (ev.type === 'MOVE_TIMEOUT_SKIP') continue;
+      if (ev.type === 'timeout' && d.channel === 'move') continue;
       let title = ev.type, detail = '', cls = '';
       if (ev.type === 'match_started') { title = 'Match started'; detail = 'White: ' + (d.white || '') + ' · Black: ' + (d.black || ''); cls = 'ok'; }
       else if (ev.type === 'move_accepted') { const mv = d.move || {}; title = (d.side === 'white' ? 'White' : 'Black') + ' played ' + (mv.san || ''); detail = [mv.uci, mv.captured ? 'capture' : '', mv.latency_ms != null ? Math.round(mv.latency_ms) + ' ms' : '', mv.comment ? '— ' + mv.comment : ''].filter(Boolean).join(' · '); cls = 'ok'; }
@@ -3743,13 +4709,16 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       else if (ev.type === 'undo') { title = 'Human undo · ' + (d.removed_plies || 0) + ' ply(s)'; detail = (d.moves || []).join(', '); cls = 'gold'; }
       else if (ev.type === 'provider_error') { title = 'Provider error · ' + (d.side || ''); detail = d.message || ''; cls = 'bad'; }
       else if (ev.type === 'ai_error') { title = 'AI failure · ' + (d.side || ''); detail = d.message || ''; cls = 'bad'; }
-      else if (ev.type === 'timeout') { title = 'Timeout'; detail = d.channel === 'total' ? 'Total match time expired' : ((d.side || '') + ' ran out of move time'); cls = 'bad'; }
+      else if (ev.type === 'timeout') { title = d.channel === 'total' ? 'Total time expired' : 'Move time expired — turn skipped'; detail = d.channel === 'total' ? ('Total match time expired · captures ' + JSON.stringify(d.captures || {})) : (d.message || ((d.side || '') + ' ran out of move time — turn skipped.')); cls = d.channel === 'total' ? 'bad' : 'warn'; }
+      else if (ev.type === 'MOVE_TIMEOUT' || ev.type === 'MOVE_TIMEOUT_SKIP') { title = 'Timeout — turn skipped · ' + (d.player || d.side || ''); detail = (d.message || '') + ' · move ' + (d.move_number || '?') + ' · limit ' + freshTimerLabel(d.move_time_limit_seconds) + ' · elapsed ' + (d.elapsed_seconds == null ? '?' : d.elapsed_seconds + 's') + ' · count ' + (d.timeout_count_for_player || 0) + ' · next ' + (d.next_player || ''); cls = 'warn'; }
+      else if (ev.type === 'CHEAT_ATTEMPT') { title = 'Anti-cheat rejection · ' + (d.side || ''); detail = (d.message || d.reason || 'unauthorized action rejected') + (d.fields ? ' · fields: ' + d.fields.join(', ') : ''); cls = 'bad'; }
+      else if (ev.type === 'ILLEGAL_MOVE') { title = 'Illegal move rejected · ' + (d.player || d.side || ''); detail = d.error || ''; cls = 'bad'; }
       else if (ev.type === 'resign') { title = 'Resignation'; detail = (d.side || '') + ' resigned'; cls = 'warn'; }
       else if (ev.type === 'match_paused') { title = 'Match paused'; detail = 'Clocks frozen'; cls = 'gold'; }
       else if (ev.type === 'match_resumed') { title = 'Match resumed'; detail = ''; cls = 'gold'; }
       else if (ev.type === 'game_over') { title = 'Game over'; detail = (d.result && d.result.text) || ''; cls = 'gold'; }
       else if (ev.type === 'config_changed') { title = 'Model / provider swapped · ' + (d.side || ''); detail = d.message || ''; cls = 'gold'; }
-      else if (ev.type === 'reasoning_changed') { title = 'Reasoning effort changed · ' + (d.side || ''); detail = d.message || ''; cls = 'gold'; }
+      else if (ev.type === 'reasoning_changed' || ev.type === 'REASONING_CHANGE') { title = 'Reasoning effort changed · ' + (d.side || ''); detail = d.message || (('from ' + (d.old || '?') + ' to ' + (d.new || '?'))); cls = 'gold'; }
       else if (ev.type === 'chat') { title = (d.author || 'Player') + ': ' + (d.text || ''); detail = 'table talk'; cls = 'gold'; }
       else if (ev.type === 'review') { title = 'Final review · ' + (d.author || '') + ' (' + (d.model || 'AI') + ')'; detail = d.text || d.error || ''; cls = 'gold'; }
       else if (ev.type === 'stale_response_ignored') { title = 'Stale response ignored'; detail = ''; cls = ''; }
@@ -3770,7 +4739,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (!match.active) { const e = document.createElement('div'); e.className = 'feed-empty'; e.textContent = 'Start an AI match to see statistics.'; el.appendChild(e); return; }
     if (match.result) {
       const s = document.createElement('div'); s.className = 'stats-summary';
-      s.textContent = match.result.text + ' · Duration ' + fmtSetupSec(match.result.duration_s) + ' · Captured — White ' + match.result.captured.white + ', Black ' + match.result.captured.black;
+      s.textContent = match.result.text + ' · Duration ' + fmtSetupSec(match.result.duration_s) + ' · Captured — White ' + match.result.captured.white + ', Black ' + match.result.captured.black + ' · ' + timeoutLine();
       el.appendChild(s);
     }
     const w = match.stats.w, b = match.stats.b;
@@ -3817,8 +4786,10 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       swapState.base_url = meta.base || '';
       $('swap-base').value = swapState.base_url;
       $('swap-model').value = '';
+      $('swap-key').value = '';
       swapState.model = '';
       swapState.reasoning_effort = 'auto';
+      $('swap-timeout').value = '120';
     }
     $('swap-url-label').textContent = meta.urlLabel;
     $('swap-base').placeholder = meta.urlPlaceholder || 'https://…';
@@ -3852,6 +4823,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     $('swap-model').value = p.model || '';
     $('swap-model').placeholder = meta.modelPlaceholder;
     $('swap-model-hint').textContent = p.provider === 'colab' ? 'auto-detected from tunnel /props' : 'type or pick a suggestion';
+    $('swap-timeout').value = (p.timeout_s === null || p.timeout_s === undefined || p.timeout_s === '') ? 120 : p.timeout_s;
     swapFillModels();
     const levels = p.caps && p.caps.supported ? p.caps.levels : meta.levels;
     swapFillEffort(levels);
@@ -3870,10 +4842,12 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
   function closeSwapModal() { $('swap-modal').hidden = true; }
   function readSwapConfig() {
     const old = swapState.side === 'white' ? match.white : match.black;
+    const rawTimeout = ($('swap-timeout').value || '').trim();
     return {
       kind: 'ai', provider: swapState.provider, base_url: ($('swap-base').value || '').trim(), api_key: ($('swap-key').value || '').trim(),
       model: ($('swap-model').value || '').trim(), reasoning_effort: $('swap-effort').value || 'auto',
       temperature: old ? old.temperature : null, max_tokens: old ? old.max_tokens : null,
+      timeout_s: rawTimeout === '' ? 120 : Number(rawTimeout),
       manual_levels: old ? (old.manual_levels || '') : '', manual_param: old ? (old.manual_param || '') : '',
       caps: null, allowedParams: null, base: '', root: ''
     };
@@ -3908,6 +4882,7 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     if (cfg.provider === 'colab' && !cfg.base_url) { errEl.textContent = 'Paste the Google Colab tunnel URL.'; return; }
     if (cfg.provider === 'custom' && !cfg.base_url) { errEl.textContent = 'Enter the Base URL.'; return; }
     if (cfg.provider !== 'colab' && !cfg.model) { errEl.textContent = 'Enter a model id (or click Test connection to discover models).'; return; }
+    if (!Number.isFinite(cfg.timeout_s) || cfg.timeout_s < 5 || cfg.timeout_s > 3600) { errEl.textContent = 'Request timeout must be between 5 and 3600 seconds.'; return; }
     const btn = $('swap-apply'); btn.disabled = true; btn.textContent = 'Testing & applying…';
     try {
       let disc;
@@ -3926,17 +4901,30 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
       st.model = cfg.model; st.provider = cfg.provider; st.reasoning_effort = cfg.reasoning_effort;
       // reflect non-secret config back into the setup UI so the next match uses it
       const stSetup = setupState[side];
-      stSetup.provider = cfg.provider; stSetup.base_url = cfg.base_url; stSetup.model = cfg.model; stSetup.reasoning_effort = cfg.reasoning_effort;
+      stSetup.provider = cfg.provider; stSetup.base_url = cfg.base_url; stSetup.model = cfg.model;
+      stSetup.reasoning_effort = cfg.reasoning_effort; stSetup.timeout_s = String(cfg.timeout_s);
       const eSetup = setupElsMap[side];
       eSetup.provider.value = cfg.provider; eSetup.base.value = cfg.base_url; eSetup.model.value = cfg.model; eSetup.key.value = cfg.api_key;
       applySetupProvider(side, false);
       eSetup.base.value = cfg.base_url; eSetup.model.value = cfg.model;
-      eSetup.effort.value = ['auto'].concat((cfg.caps && cfg.caps.supported) ? cfg.caps.levels : []).includes(cfg.reasoning_effort) ? cfg.reasoning_effort : 'auto';
-      stSetup.reasoning_effort = eSetup.effort.value;
+      eSetup.timeout.value = cfg.timeout_s;
+      stSetup.reasoning_effort = cfg.reasoning_effort;
+      if (cfg.caps && cfg.caps.supported) updateEffortFromCaps(side, cfg.caps);
+      else fillSetupEffort(side);
+      if (![...eSetup.effort.options].some(o => o.value === cfg.reasoning_effort)) {
+        const o = document.createElement('option'); o.value = cfg.reasoning_effort; o.textContent = EFFORT_LABELS[cfg.reasoning_effort] || cfg.reasoning_effort; eSetup.effort.appendChild(o);
+      }
+      eSetup.effort.value = cfg.reasoning_effort;
+      stSetup.reasoning_effort = cfg.reasoning_effort;
       saveSetup();
       const sideName = side === 'white' ? 'White' : 'Black';
       const desc = 'Player config change: ' + sideName + ' switched from [' + oldDesc + '] to [' + newDesc + '] mid-match. Board, clocks and history are unchanged.';
       match.ruleChanges.push(desc); if (match.ruleChanges.length > 20) match.ruleChanges.shift();
+      const sideCharSwap = side === 'white' ? 'w' : 'b', oppCharSwap = sideCharSwap === 'w' ? 'b' : 'w';
+      addAuditRecord({ event: 'PROVIDER_CHANGE', side, old: oldDesc, new: newDesc, reasoning_effort_redetected: true });
+      addSessionRecord({ event: 'PROVIDER_CHANGE', side, old: oldDesc, new: newDesc });
+      match.pendingReasoningNotices[sideCharSwap].push('Your reasoning effort is now `' + cfg.reasoning_effort + '`.');
+      match.pendingReasoningNotices[oppCharSwap].push('Opponent configuration changed: ' + sideName + ' now uses ' + cfg.model + ' with reasoning effort `' + cfg.reasoning_effort + '`.');
       emitLiveEvent('config_changed', { side, old: oldDesc, new: newDesc, message: desc });
       closeSwapModal();
       toast(sideName + ' swapped to ' + cfg.model + ' (' + providerLabel(cfg.provider) + ').', 'ok');
@@ -3990,17 +4978,30 @@ cd ~/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/work
     const stSetup = setupState[side];
     stSetup.reasoning_effort = level;
     if (setupElsMap[side]) {
-      fillSetupEffort(side);
+      if (cfg.caps && cfg.caps.supported) updateEffortFromCaps(side, cfg.caps);
+      else fillSetupEffort(side);
+      if (![...setupElsMap[side].effort.options].some(o => o.value === level)) {
+        const o = document.createElement('option'); o.value = level; o.textContent = EFFORT_LABELS[level] || level; setupElsMap[side].effort.appendChild(o);
+      }
       setupElsMap[side].effort.value = level;
-      stSetup.reasoning_effort = setupElsMap[side].effort.value;
+      stSetup.reasoning_effort = level;
       saveSetup();
     }
     const sideName = side === 'white' ? 'White' : 'Black';
     const desc = 'Reasoning effort change: ' + sideName + ' switched from ' + old + ' to ' + level + ' mid-match. Board, clocks and history are unchanged.';
     match.ruleChanges.push(desc); if (match.ruleChanges.length > 20) match.ruleChanges.shift();
+    const sideChar = side === 'white' ? 'w' : 'b', oppChar = sideChar === 'w' ? 'b' : 'w';
+    const changeRecord = { event: 'REASONING_CHANGE', side, side_char: sideChar, old, new: level, old_level: old, new_level: level, reasoning_effort: level, match_id: match.matchId || null, timestamp: new Date().toISOString() };
+    match.reasoningChanges.push(changeRecord);
+    if (match.reasoningChanges.length > 100) match.reasoningChanges.shift();
+    addAuditRecord(changeRecord);
+    addSessionRecord(changeRecord);
+    // Notify both AIs next prompt: own new level for the changed side, opponent notice for the other. Never claim an unchanged side changed.
+    match.pendingReasoningNotices[sideChar].push('Your reasoning effort is now `' + level + '`.');
+    match.pendingReasoningNotices[oppChar].push('Opponent reasoning change: ' + sideName + "'s reasoning effort is now `" + level + '`.');
+    for (const k of ['w', 'b']) if (match.pendingReasoningNotices[k].length > 4) match.pendingReasoningNotices[k] = match.pendingReasoningNotices[k].slice(-4);
     emitLiveEvent('reasoning_changed', { side, old: 'reasoning: ' + old, new: 'reasoning: ' + level, message: desc });
     toast(sideName + ' reasoning effort → ' + level, 'ok');
-    const sideChar = side === 'white' ? 'w' : 'b';
     if (!match.paused && match.activeSide === sideChar) {
       if (match.activeReq && !match.activeReq.controller.signal.aborted) {
         cancelCurrentRequest('rule', desc);

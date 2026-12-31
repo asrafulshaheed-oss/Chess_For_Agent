@@ -193,7 +193,8 @@ class OllamaProvider(BaseProvider):
                 {"role": "system", "content": req.system_prompt},
                 {"role": "user", "content": req.user_prompt},
             ],
-            "stream": bool(self.config.stream) and not req.extra.get("no_stream"),
+            "stream": bool(self.config.stream if req.stream is None else req.stream)
+            and not req.extra.get("no_stream"),
         }
         if choice != "auto":
             if choice == "off":
@@ -232,7 +233,7 @@ class OllamaProvider(BaseProvider):
         url = f"{self.root_url}/api/chat"
         headers = {"Content-Type": "application/json", **self._headers()}
         if not payload.get("stream"):
-            return await self._generate_nonstream(url, payload, headers, t0)
+            return await self._generate_nonstream(url, payload, headers, t0, req)
         client = self._get_client()
         request = client.build_request("POST", url, json=payload, headers=headers)
         try:
@@ -248,6 +249,7 @@ class OllamaProvider(BaseProvider):
         last_progress = started
         ttft_ms: float | None = None
         parts: list[str] = []
+        reasoning_parts: list[str] = []
         finish_reason: str | None = None
         prompt_tokens: int | None = None
         completion_tokens: int | None = None
@@ -302,12 +304,15 @@ class OllamaProvider(BaseProvider):
                 msg = obj.get("message") if isinstance(obj.get("message"), dict) else {}
                 content = msg.get("content")
                 thinking = msg.get("thinking")
+                if isinstance(thinking, str) and thinking:
+                    reasoning_parts.append(thinking)
+                    note_progress(False)
+                    req.emit_stream("reasoning", thinking)
                 if isinstance(content, str) and content:
                     parts.append(content)
                     chunks += 1
                     note_progress(True)
-                elif isinstance(thinking, str) and thinking:
-                    note_progress(False)
+                    req.emit_stream("content", content)
                 if obj.get("done"):
                     finish_reason = obj.get("done_reason") if isinstance(obj.get("done_reason"), str) else "stop"
                     prompt_tokens = _int_or_none(obj.get("prompt_eval_count"))
@@ -342,6 +347,8 @@ class OllamaProvider(BaseProvider):
             ttft_ms=ttft_ms,
             model=model_name,
             chunks=chunks,
+            reasoning_text="".join(reasoning_parts),
+            streamed=True,
         )
 
     async def _generate_nonstream(
@@ -350,6 +357,7 @@ class OllamaProvider(BaseProvider):
         payload: dict[str, Any],
         headers: dict[str, str],
         t0: float,
+        req: GenerationRequest,
     ) -> GenerationResult:
         payload = {**payload, "stream": False}
         timeout = self.config.first_token_timeout + self.config.idle_timeout
@@ -370,8 +378,12 @@ class OllamaProvider(BaseProvider):
             raise ProviderError("Ollama returned a non-JSON response", category="bad_response", retryable=False)
         msg = data.get("message") if isinstance(data, dict) and isinstance(data.get("message"), dict) else {}
         text = msg.get("content") if isinstance(msg.get("content"), str) else ""
+        reasoning_text = msg.get("thinking") if isinstance(msg.get("thinking"), str) else ""
         if not text.strip():
             raise ProviderError("Ollama returned an empty response", category="empty_response", retryable=True)
+        if reasoning_text:
+            req.emit_stream("reasoning", reasoning_text, nonstream=True)
+        req.emit_stream("content", text, nonstream=True)
         latency = (time.perf_counter() - t0) * 1000.0
         return GenerationResult(
             text=text,
@@ -381,6 +393,8 @@ class OllamaProvider(BaseProvider):
             latency_ms=latency,
             ttft_ms=latency,
             model=data.get("model") if isinstance(data.get("model"), str) else None,
+            reasoning_text=reasoning_text,
+            streamed=False,
         )
 
     # ------------------------------------------------------------- connection

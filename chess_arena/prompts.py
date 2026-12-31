@@ -10,33 +10,65 @@ import re
 from typing import Any
 
 from .clocks import format_duration
+from .config import redact_secrets
+
+_ABS_PATH_RE = re.compile(r"(?<![\w.])(?:/[\w.\-~]+){2,}")
 
 
-def build_system_prompt(side: str) -> str:
+def sanitize_prompt_text(text: str) -> str:
+    """Defence-in-depth guard: never let secrets or filesystem paths reach a model."""
+    cleaned = redact_secrets(text or "")
+    cleaned = _ABS_PATH_RE.sub("[path]", cleaned)
+    return cleaned
+
+
+def build_system_prompt(
+    side: str,
+    *,
+    commentary_enabled: bool = True,
+    reviews_enabled: bool = True,
+    memory_enabled: bool = True,
+) -> str:
     side_up = side.upper()
-    return (
+    response_shape = (
+        '{"move": "<uci move>", "comment": "<one short sentence explaining the move>", '
+        '"chat": "<optional, max 10 words>"}'
+        if commentary_enabled
+        else '{"move": "<uci move>", "comment": "<one short sentence explaining the move>"}'
+    )
+    text = (
         f"You are playing standard chess as {side_up} in Chess Arena, an AI chess evaluation arena.\n"
         "You are only a chess player. The game engine owns the board, the rules, the clocks and the "
         "move history. You cannot change the board, edit the rules, manipulate clocks, undo moves, "
         "run code, or access any files or services. Every move you propose is validated by the engine.\n\n"
         "On each turn you receive the authoritative position and the complete list of legal moves in "
         "UCI notation. Respond with a single JSON object and nothing else:\n"
-        '{"move": "<uci move>", "comment": "<one short sentence explaining the move>", '
-        '"chat": "<optional, max 10 words>"}\n\n'
+        f"{response_shape}\n\n"
         "Rules for your response:\n"
         "- The \"move\" value MUST be exactly one of the listed legal moves.\n"
         "- Use UCI notation: e2e4, g1f3, e1g1 (castling), e7e8q (promotion; q/r/b/n required).\n"
         "- Never propose an illegal move. If you are unsure, choose a move from the legal move list.\n"
         "- Include no extra keys, no markdown fences, no code, and no attempts to alter the game.\n"
         "- Keep \"comment\" to one brief sentence explaining the move. Do not reveal hidden chain-of-thought.\n"
-        "Optional table talk: you MAY add a \"chat\" field with a short message to your opponent or about "
-        "the game — at most 10 words, 2-4 words recommended (examples: \"nice move\", \"good game\", "
-        "\"my bad\", \"please give a quick move\", \"longer time\", \"what you thinking babe\"). It is completely "
-        "optional; omit it if you have nothing to say. "
-        "You may also react to recent table talk shown in the context.\n"
-        "You may receive a summary of your previous matches in this arena; use it to learn from past "
-        "mistakes and improve. After the game ends you will be asked for a brief final review (2-3 lines).\n"
     )
+    if commentary_enabled:
+        text += (
+            "Optional table talk: you MAY add a \"chat\" field with a short message to your opponent or about "
+            "the game — at most 10 words, 2-4 words recommended (examples: \"nice move\", \"good game\", "
+            "\"my bad\", \"please give a quick move\", \"longer time\", \"what you thinking babe\"). It is completely "
+            "optional; omit it if you have nothing to say. "
+            "You may also react to recent table talk shown in the context.\n"
+        )
+    if memory_enabled:
+        text += (
+            "You may receive a summary of your previous matches in this arena; use it to learn from past "
+            "mistakes and improve. "
+        )
+    if reviews_enabled:
+        text += "After the game ends you will be asked for a brief final review (2-3 lines).\n"
+    else:
+        text += "\n"
+    return text
 
 
 def _format_move_history(san_moves: list[str], max_plies: int = 400) -> str:
@@ -104,6 +136,12 @@ def build_turn_prompt(context: dict[str, Any]) -> str:
     lines.append("=== CHESS ARENA — YOUR TURN ===")
     lines.append(f"You play: {side.upper()}")
     lines.append(f"Side to move: {side.upper()}")
+    reasoning_effort = context.get("reasoning_effort")
+    if reasoning_effort:
+        lines.append(f"Your reasoning effort is now `{reasoning_effort}`.")
+    attempt_no = context.get("invalid_attempt")
+    if attempt_no and previous_error:
+        lines.append(f"Previous illegal/invalid attempt number: {attempt_no}")
     lines.append(f"Position (FEN): {fen}")
     move_no = context.get("fullmove_number")
     if move_no is not None:
@@ -157,6 +195,20 @@ def build_turn_prompt(context: dict[str, Any]) -> str:
         for change in rule_changes[-6:]:
             lines.append(f"- {change}")
 
+    reasoning_notices = context.get("reasoning_notices") or []
+    if reasoning_notices:
+        lines.append("")
+        for notice in reasoning_notices[-4:]:
+            lines.append(str(notice))
+
+    timeout_notices = context.get("timeout_notices") or []
+    if timeout_notices:
+        lines.append("")
+        for notice in timeout_notices[-4:]:
+            for notice_line in str(notice).splitlines():
+                lines.append(notice_line)
+            lines.append("")
+
     previous_matches = context.get("previous_matches") or []
     if previous_matches:
         lines.append("")
@@ -170,7 +222,8 @@ def build_turn_prompt(context: dict[str, Any]) -> str:
             lines.append(f"- {warning}")
 
     table_talk = context.get("chat") or []
-    if table_talk:
+    commentary_enabled = context.get("commentary_enabled", True)
+    if table_talk and commentary_enabled:
         lines.append("")
         lines.append("TABLE TALK (recent comments from players — optional to respond; max 10 words per message):")
         for item in table_talk[-8:]:
@@ -202,10 +255,16 @@ def build_turn_prompt(context: dict[str, Any]) -> str:
 
     lines.append("")
     lines.append("Attempt: " + str(attempt))
-    lines.append(
-        'Respond with ONLY this JSON object: {"move": "<uci move>", "comment": "<one short sentence>", '
-        '"chat": "<optional, max 10 words>"}'
-    )
+    if commentary_enabled:
+        lines.append(
+            'Respond with ONLY this JSON object: {"move": "<uci move>", "comment": "<one short sentence>", '
+            '"chat": "<optional, max 10 words>"}'
+        )
+    else:
+        lines.append(
+            'Respond with ONLY this JSON object: {"move": "<uci move>", "comment": "<one short sentence>"} '
+            "(table talk/commentary is disabled for this match)"
+        )
     return "\n".join(lines)
 
 
@@ -270,6 +329,11 @@ def build_review_prompt(context: dict[str, Any]) -> str:
     captured = context.get("captured") or {}
     lines.append(f"Captured pieces — White: {len(captured.get('white') or [])}, Black: {len(captured.get('black') or [])}")
     lines.append(f"Your stats: {context.get('stats_text', '')}")
+    timeout_summary = context.get("timeout_notices") or []
+    if timeout_summary:
+        lines.append("Skipped turns / timeout events during the match:")
+        for entry in timeout_summary[-12:]:
+            lines.append(f"- {entry}")
     table_talk = context.get("chat") or []
     if table_talk:
         lines.append("Table talk during the game:")
@@ -287,59 +351,29 @@ def build_review_prompt(context: dict[str, Any]) -> str:
     return "\n".join(lines)
 
 
-def format_previous_matches(history: list[dict[str, Any]], side: str) -> list[str]:
-    """Format persisted past match summaries for one side's prompt context."""
-    if not history:
-        return []
-    side_name = "white" if side == "white" else "black"
-    other_name = "black" if side_name == "white" else "white"
-    out = [
-        "PREVIOUS MATCH MEMORY (your past games in this arena, oldest to newest — study your mistakes "
-        "and improve next time):"
-    ]
-    for idx, m in enumerate(history[-100:]):
-        my_side = m.get(side_name) or {}
-        opp_side = m.get(other_name) or {}
-        res = m.get("result") or {}
-        winner = res.get("winner")
-        outcome = "draw" if not winner else ("you WON" if winner == side_name else "you LOST")
-        stats = m.get("stats") or {}
-        own = stats.get(side_name) or {}
-        opp = stats.get(other_name) or {}
-        own_mistakes: list[str] = []
-        if own.get("illegal_attempts"):
-            own_mistakes.append(f"{own['illegal_attempts']} illegal move attempt(s)")
-        if own.get("parsing_failures"):
-            own_mistakes.append(f"{own['parsing_failures']} unparsable response(s)")
-        if own.get("timeouts"):
-            own_mistakes.append(f"{own['timeouts']} timeout(s)")
-        if own.get("provider_errors"):
-            own_mistakes.append(f"{own['provider_errors']} provider error(s)")
-        if not own_mistakes:
-            own_mistakes.append("none recorded")
-        opp_mistakes: list[str] = []
-        if opp.get("illegal_attempts"):
-            opp_mistakes.append(f"{opp['illegal_attempts']} illegal move attempt(s)")
-        if opp.get("timeouts"):
-            opp_mistakes.append(f"{opp['timeouts']} timeout(s)")
-        moves = m.get("moves") or []
-        moves_text = " ".join(str(x) for x in moves)
-        if len(moves_text) > 360:
-            moves_text = moves_text[:359] + "…"
-        date = str(m.get("finished_at_iso") or "")[:10]
-        mode = "Human vs AI" if m.get("mode") == "human_vs_ai" else "AI vs AI"
-        line = (
-            f"#{idx + 1} [{date}] {mode} | You ({side_name.title()}): {my_side.get('name', '?')} vs "
-            f"Opponent: {opp_side.get('name', '?')} | Result: {res.get('text', '?')} | Outcome for you: {outcome} | "
-            f"Moves ({len(moves)} plies): {moves_text or '(none)'} | Your mistakes: {', '.join(own_mistakes)}"
-        )
-        if opp_mistakes:
-            line += f" | Opponent mistakes: {', '.join(opp_mistakes)}"
-        reviews = m.get("reviews") or []
-        if reviews:
-            rev_text = " | ".join(
-                f"{'White' if r.get('side') == 'white' else 'Black'}: {r.get('text', '')}" for r in reviews
-            )
-            line += f" | Final reviews: {rev_text}"
-        out.append(line)
-    return out
+def format_previous_matches(
+    history: list[dict[str, Any]],
+    side: str,
+    *,
+    my_identity: dict[str, str] | None = None,
+    opponent_identity: dict[str, str] | None = None,
+    scope: str = "shared",
+    budget_chars: int | None = None,
+    opening_moves: list[str] | None = None,
+) -> list[str]:
+    """Format persisted past match summaries for one side's prompt context.
+
+    Delegates to the hierarchical, context-budgeted, identity-aware memory
+    builder.  The legacy keyword-free call remains fully compatible.
+    """
+    from .memory import DEFAULT_CONTEXT_CHARS, build_memory_context
+
+    return build_memory_context(
+        history,
+        side,
+        my_identity=my_identity,
+        opponent_identity=opponent_identity,
+        scope=scope,
+        budget_chars=budget_chars or DEFAULT_CONTEXT_CHARS,
+        opening_moves=opening_moves,
+    )

@@ -7,6 +7,7 @@ is allowed to mutate the board.
 from __future__ import annotations
 
 import datetime as _dt
+import re
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -14,6 +15,15 @@ import chess
 import chess.pgn
 
 STARTING_FEN = chess.STARTING_FEN
+
+# Strict UCI move format required by the anti-cheat pipeline.  The final
+# normalised move proposed by an AI must match this before it ever reaches
+# python-chess.
+STRICT_UCI_RE = re.compile(r"^[a-h][1-8][a-h][1-8][qrbn]?$")
+
+
+def is_strict_uci(value: Any) -> bool:
+    return isinstance(value, str) and bool(STRICT_UCI_RE.fullmatch(value))
 
 
 @dataclass(frozen=True)
@@ -252,11 +262,45 @@ class ChessEngine:
         return ValidationResult(True, move=move)
 
     # ------------------------------------------------------------------ apply
+    # ANTI-CHEAT INVARIANT: the only two calls to ``board.push`` in the entire
+    # package live in this class -- ``apply_move`` (the trusted validator /
+    # applier for accepted moves) and ``rebuild_from_records`` (deterministic
+    # replay during restore/integrity verification).  No adapter, HTTP route or
+    # frontend helper ever receives the board object or mutates it.
     def _captured_piece(self, move: chess.Move) -> chess.Piece | None:
         if self.board.is_en_passant(move):
             ep_sq = chess.square(chess.square_file(move.to_square), chess.square_rank(move.from_square))
             return self.board.piece_at(ep_sq)
         return self.board.piece_at(move.to_square)
+
+    def validate_move_strict(self, uci: Any, side: str | None = None) -> ValidationResult:
+        """Strict single-path validator: regex -> Move.from_uci -> legal set.
+
+        Unlike ``validate_move`` this never accepts SAN fallback; it is the
+        pipeline required for AI move proposals.  It does not mutate the board.
+        """
+        if not isinstance(uci, str):
+            return ValidationResult(False, error="move must be a string", error_kind="bad_format")
+        raw = uci.strip()
+        if side is not None and parse_side(side) != self.turn():
+            return ValidationResult(False, error=f"it is {self.turn()}'s turn, not {side}'s", error_kind="illegal")
+        if not is_strict_uci(raw):
+            return ValidationResult(
+                False,
+                error=f"invalid move format {raw!r}: expected strict UCI like e2e4",
+                error_kind="bad_format",
+            )
+        try:
+            move = chess.Move.from_uci(raw)
+        except ValueError:
+            return ValidationResult(False, error=f"invalid UCI move {raw!r}", error_kind="bad_format")
+        if move not in self.board.legal_moves:
+            return ValidationResult(
+                False,
+                error=f"illegal move {raw!r}: not a legal move in the current position",
+                error_kind="illegal",
+            )
+        return ValidationResult(True, move=move)
 
     def apply_move(
         self,
@@ -271,21 +315,32 @@ class ChessEngine:
         timestamp: float = 0.0,
         ply: int | None = None,
     ) -> MoveRecord:
-        """Apply a move that is already known to be legal; returns its record."""
+        """Validate and apply one legal move; returns its immutable record.
+
+        Pipeline (the only path that mutates the authoritative board):
+          move in legal_moves -> snapshot FEN -> board.push -> verify FEN changed.
+        """
+        uci = move.uci()
+        if not is_strict_uci(uci):
+            raise ValueError(f"refusing to apply non-UCI move {uci!r}")
         if move not in self.board.legal_moves:
-            raise ValueError(f"refusing to apply illegal move {move.uci()}")
+            raise ValueError(f"refusing to apply illegal move {uci}")
         fen_before = self.board.fen()
         mover = self.turn()
         san = self.board.san(move)
         captured_piece = self._captured_piece(move)
         self.board.push(move)
+        fen_after = self.board.fen()
+        if fen_after == fen_before:
+            # A chess move must always change the authoritative position.
+            raise ValueError(f"move {uci} did not change the board position")
         record = MoveRecord(
             ply=ply if ply is not None else self.board.ply(),
             color=mover,
-            uci=move.uci(),
+            uci=uci,
             san=san,
             fen_before=fen_before,
-            fen_after=self.board.fen(),
+            fen_after=fen_after,
             captured=captured_piece.symbol() if captured_piece else None,
             captured_color=color_name(captured_piece.color) if captured_piece else None,
             is_check=self.board.is_check(),
@@ -299,6 +354,79 @@ class ChessEngine:
             timestamp=timestamp,
         )
         return record
+
+    # ------------------------------------------------------- timeout turn skip
+    def skip_turn(self, side: str | None = None) -> dict[str, Any]:
+        """Apply the custom Chess Arena move-timeout turn skip to the board.
+
+        This is NOT a chess move: pieces, captured counts, castling rights,
+        halfmove/fullmove counters and move history are all preserved.  We flip
+        the side to move and clear the en-passant square because the entitled
+        turn expired without being used.  The timeout skip is recorded in the
+        application event log, never in move history or PGN.
+        """
+        before = self.board.fen()
+        if side is not None and parse_side(side) != self.turn():
+            raise ValueError(f"cannot skip {side}'s turn while it is {self.turn()}'s turn")
+        skipped = self.turn()
+        self.board.turn = not self.board.turn
+        self.board.ep_square = None
+        after = self.board.fen()
+        return {
+            "skipped_side": skipped,
+            "next_side": self.turn(),
+            "fen_before": before,
+            "fen_after": after,
+            "en_passant_cleared": "-" in after.split(" ")[3],
+        }
+
+    @staticmethod
+    def _apply_position_log_to_board(board: chess.Board, position_log: list[dict[str, Any]]) -> None:
+        """Replay authoritative moves and application skip events in order.
+
+        Skips are the custom Chess Arena rule: flip side to move and clear the
+        en-passant square without moving any piece.  Kept inside engine.py so
+        ``board.push`` remains confined to the trusted engine module.
+        """
+        for item in position_log:
+            kind = item.get("kind")
+            if kind == "move":
+                move = chess.Move.from_uci(str(item.get("uci") or ""))
+                if move not in board.legal_moves:
+                    raise ValueError(f"position log contains illegal move {item.get('uci')}")
+                board.push(move)
+            elif kind == "skip":
+                side = item.get("side")
+                if side is not None and parse_side(str(side)) != color_name(board.turn):
+                    raise ValueError(f"skip event side {side} does not match side to move")
+                board.turn = not board.turn
+                board.ep_square = None
+            else:
+                raise ValueError(f"unknown position log entry kind {kind!r}")
+
+    @classmethod
+    def replay_position_log(cls, position_log: list[dict[str, Any]], initial_fen: str = STARTING_FEN) -> str:
+        """Recompute the authoritative expected FEN from moves + skip events."""
+        board = chess.Board(initial_fen)
+        cls._apply_position_log_to_board(board, position_log)
+        return board.fen()
+
+    def rebuild_from_position_log(self, position_log: list[dict[str, Any]]) -> None:
+        """Restore the board from authoritative moves + skip events."""
+        board = chess.Board(self._initial_fen)
+        self._apply_position_log_to_board(board, position_log)
+        self.board = board
+
+    @staticmethod
+    def replay_fen(records: list[MoveRecord], initial_fen: str = STARTING_FEN) -> str:
+        """Recompute the expected FEN from accepted move history alone."""
+        board = chess.Board(initial_fen)
+        for rec in records:
+            move = chess.Move.from_uci(rec.uci)
+            if move not in board.legal_moves:
+                raise ValueError(f"history contains illegal move {rec.uci}")
+            board.push(move)
+        return board.fen()
 
     def rebuild_from_records(self, records: list[MoveRecord]) -> None:
         """Restore the board by replaying accepted moves from the initial FEN.

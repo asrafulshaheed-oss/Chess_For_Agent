@@ -256,7 +256,8 @@ class OpenAICompatProvider(BaseProvider):
             raise ProviderError(str(exc), category="bad_request", retryable=False)
         reasoning_fields = self._reasoning_payload(choice, caps)
 
-        stream = bool(self.config.stream) and not req.extra.get("no_stream")
+        stream_enabled = self.config.stream if req.stream is None else bool(req.stream)
+        stream = bool(stream_enabled) and not req.extra.get("no_stream")
         if req.timeout is not None:
             try:
                 return await asyncio.wait_for(
@@ -368,6 +369,13 @@ class OpenAICompatProvider(BaseProvider):
         choice = choices[0] if isinstance(choices[0], dict) else {}
         message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
         text = _content_to_text(message.get("content"))
+        reasoning_text = _content_to_text(
+            message.get("reasoning_content") or message.get("reasoning") or message.get("thinking")
+        )
+        if reasoning_text:
+            req.emit_stream("reasoning", reasoning_text, nonstream=True)
+        if text:
+            req.emit_stream("content", text, nonstream=True)
         finish = choice.get("finish_reason")
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         latency = (time.perf_counter() - t0) * 1000.0
@@ -386,6 +394,8 @@ class OpenAICompatProvider(BaseProvider):
             ttft_ms=latency,
             model=data.get("model") if isinstance(data.get("model"), str) else None,
             raw_usage=usage or None,
+            reasoning_text=reasoning_text,
+            streamed=False,
         )
 
     async def _generate_stream(
@@ -415,6 +425,7 @@ class OpenAICompatProvider(BaseProvider):
         last_progress = started
         ttft_ms: float | None = None
         content_parts: list[str] = []
+        reasoning_parts: list[str] = []
         finish_reason: str | None = None
         prompt_tokens: int | None = None
         completion_tokens: int | None = None
@@ -500,13 +511,17 @@ class OpenAICompatProvider(BaseProvider):
                         or delta.get("reasoning")
                         or delta.get("thinking")
                     )
+                    if isinstance(reasoning_piece, str) and reasoning_piece:
+                        # Provider-exposed reasoning progress counts as liveness
+                        # and is forwarded as real observed output (never invented).
+                        reasoning_parts.append(reasoning_piece)
+                        note_progress(False)
+                        req.emit_stream("reasoning", reasoning_piece)
                     if content_piece:
                         content_parts.append(content_piece)
                         chunks += 1
                         note_progress(True)
-                    elif isinstance(reasoning_piece, str) and reasoning_piece:
-                        # Reasoning progress counts as liveness but not as answer text.
-                        note_progress(False)
+                        req.emit_stream("content", content_piece)
                     fr = choice.get("finish_reason")
                     if isinstance(fr, str) and fr:
                         finish_reason = fr
@@ -530,8 +545,14 @@ class OpenAICompatProvider(BaseProvider):
                 if isinstance(choices, list) and choices and isinstance(choices[0], dict):
                     message = choices[0].get("message") if isinstance(choices[0].get("message"), dict) else {}
                     text = _content_to_text(message.get("content"))
+                    reasoning_text = _content_to_text(
+                        message.get("reasoning_content") or message.get("reasoning") or message.get("thinking")
+                    )
                     if not text:
                         raise ProviderError("Model returned an empty response", category="empty_response", retryable=True)
+                    if reasoning_text:
+                        req.emit_stream("reasoning", reasoning_text, nonstream=True)
+                    req.emit_stream("content", text, nonstream=True)
                     latency = (time.perf_counter() - t0) * 1000.0
                     usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
                     return GenerationResult(
@@ -543,6 +564,8 @@ class OpenAICompatProvider(BaseProvider):
                         ttft_ms=latency,
                         model=data.get("model") if isinstance(data.get("model"), str) else None,
                         raw_usage=usage or None,
+                        reasoning_text=reasoning_text,
+                        streamed=False,
                     )
         except asyncio.CancelledError:
             raise
@@ -574,6 +597,8 @@ class OpenAICompatProvider(BaseProvider):
             model=model_name,
             chunks=chunks,
             raw_usage=raw_usage,
+            reasoning_text="".join(reasoning_parts),
+            streamed=True,
         )
 
     # ----------------------------------------------------------- connection

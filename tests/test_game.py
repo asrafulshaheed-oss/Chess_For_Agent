@@ -172,10 +172,17 @@ async def test_limited_move_time_provider_failure_eventually_times_out(tmp_path,
         assert ctrl.state == "running"  # clock still runs until deadline
         fake_clock.advance(61)
         await ctrl._on_tick()
-        assert ctrl.state == "finished"
-        assert ctrl.result["winner"] == "white"
-        assert ctrl.result["reason"] == "timeout_move"
+        # Move-time expiry skips Black's turn; it never ends the match.
+        assert ctrl.state == "running"
+        assert ctrl.result is None
+        assert ctrl.active_side == "white"
+        assert ctrl.timeout_count == {"white": 0, "black": 1}
         assert ctrl.stats.black.timeouts == 1
+        assert len(ctrl.history) == 1
+        assert any(
+            e["type"] == "MOVE_TIMEOUT" and e["data"]["action_taken"] == "TURN_SKIPPED"
+            for e in ctrl.events
+        )
     finally:
         await ctrl.shutdown()
 
@@ -193,11 +200,13 @@ async def test_hanging_ai_times_out_on_move_deadline(tmp_path, fake_clock):
         assert ctrl.state == "running"
         fake_clock.advance(2)
         await ctrl._on_tick()
-        assert ctrl.state == "finished"
-        assert ctrl.result["winner"] == "white"
-        assert ctrl.result["reason"] == "timeout_move"
+        assert ctrl.state == "running"
+        assert ctrl.result is None
+        assert ctrl.active_side == "white"
+        assert ctrl.timeout_count["black"] == 1
         assert ctrl.stats.black.timeouts == 1
         assert len(ctrl.history) == 1  # no fabricated move
+        assert ctrl.clocks.remaining_move() == 60  # fresh timer for White
         await wait_until(lambda: black.cancelled >= 1)
     finally:
         await ctrl.shutdown()
@@ -329,10 +338,13 @@ async def test_human_timeout_loses_on_time(tmp_path, fake_clock):
         await ctrl.start()
         fake_clock.advance(31)
         await ctrl._on_tick()
-        assert ctrl.state == "finished"
-        assert ctrl.result["winner"] == "black"
-        assert ctrl.result["reason"] == "timeout_move"
+        assert ctrl.state == "running"
+        assert ctrl.result is None
+        assert ctrl.active_side == "black"
+        assert ctrl.timeout_count["white"] == 1
         assert ctrl.stats.white.timeouts == 1
+        assert len(ctrl.history) == 0
+        assert ctrl.clocks.remaining_move() == 30
     finally:
         await ctrl.shutdown()
 
@@ -455,7 +467,7 @@ async def test_dynamic_total_decrease_already_expired_ends_match_immediately(tmp
 
 async def test_changing_move_time_below_elapsed_times_out_immediately(tmp_path, fake_clock):
     white = HangingProvider(ProviderConfig(provider="custom", model="white-model", base_url="http://mock.local/v1"))
-    black = provider_for("black-model")
+    black = provider_for("black-model", ['{"move":"e7e5"}'])
     ctrl = make_controller(tmp_path, fake_clock, {"white-model": white, "black-model": black})
     try:
         await ctrl.new_game(ai_config("white-model"), ai_config("black-model"), {"total_limit": None, "move_limit": 60})
@@ -463,10 +475,12 @@ async def test_changing_move_time_below_elapsed_times_out_immediately(tmp_path, 
         await asyncio.wait_for(white.started.wait(), timeout=1)
         fake_clock.advance(40)
         state = await ctrl.update_clock(None, 30)
-        assert state["state"] == "finished"
-        assert state["result"]["winner"] == "black"
-        assert state["result"]["reason"] == "timeout_move"
+        assert state["state"] == "running" and state["result"] is None
+        assert state["active_side"] == "black"
+        assert ctrl.timeout_count["white"] == 1
         assert ctrl.stats.white.timeouts == 1
+        await wait_until(lambda: len(ctrl.history) == 1)
+        assert ctrl.history[0].san == "e5"
     finally:
         await ctrl.shutdown()
 

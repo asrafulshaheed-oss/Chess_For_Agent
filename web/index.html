@@ -39,6 +39,7 @@
         <div id="conn-status" class="conn-pill" title="Live connection status">
           <span class="dot"></span><span class="conn-text">Connecting…</span>
         </div>
+        <button id="btn-memory" class="btn btn-ghost" type="button">Match Memory</button>
         <button id="btn-new-match" class="btn btn-ghost" type="button">New Match</button>
         <button id="btn-settings" class="btn btn-ghost" type="button" hidden>Rules &amp; Clocks</button>
       </div>
@@ -100,6 +101,12 @@
                     <option value="reasoning">reasoning (OpenRouter style)</option>
                     <option value="llama_cpp">llama_cpp (llama-server)</option>
                   </select></label>
+                  <label class="field checkbox-field"><span>Stream output</span><input class="f-stream" type="checkbox" checked></label>
+                  <label class="field"><span>Generation timeout (s)</span><input class="f-gen-timeout" type="number" min="1" max="3600" step="1" placeholder="auto from clocks"></label>
+                  <label class="field"><span>Connect timeout (s)</span><input class="f-connect-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                  <label class="field"><span>Header timeout (s)</span><input class="f-header-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                  <label class="field"><span>First-token timeout (s)</span><input class="f-first-token-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                  <label class="field"><span>Idle timeout (s)</span><input class="f-idle-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
                 </div>
                 <p class="hint small">Manual levels are used only when the provider exposes no reasoning metadata, and are clearly labelled as manual (not detected).</p>
               </details>
@@ -150,6 +157,12 @@
                     <option value="reasoning">reasoning (OpenRouter style)</option>
                     <option value="llama_cpp">llama_cpp (llama-server)</option>
                   </select></label>
+                  <label class="field checkbox-field"><span>Stream output</span><input class="f-stream" type="checkbox" checked></label>
+                  <label class="field"><span>Generation timeout (s)</span><input class="f-gen-timeout" type="number" min="1" max="3600" step="1" placeholder="auto from clocks"></label>
+                  <label class="field"><span>Connect timeout (s)</span><input class="f-connect-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                  <label class="field"><span>Header timeout (s)</span><input class="f-header-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                  <label class="field"><span>First-token timeout (s)</span><input class="f-first-token-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                  <label class="field"><span>Idle timeout (s)</span><input class="f-idle-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
                 </div>
                 <p class="hint small">Manual levels are used only when the provider exposes no reasoning metadata, and are clearly labelled as manual (not detected).</p>
               </details>
@@ -173,7 +186,7 @@
             </label>
             <label class="clock-mode">
               <input type="radio" name="clock-mode" value="2">
-              <div><strong>Move clock</strong><span>Total ∞ · Move limited</span><small>Every turn has a deadline with dynamic warnings.</small></div>
+              <div><strong>Move clock</strong><span>Total ∞ · Move limited</span><small>Every turn has a deadline with dynamic warnings; move-time expiry skips that turn and never ends the match.</small></div>
             </label>
             <label class="clock-mode">
               <input type="radio" name="clock-mode" value="3">
@@ -201,6 +214,15 @@
             </div>
             <div class="clock-hint" id="clock-hint"></div>
           </div>
+        </div>
+
+        <div class="panel options-setup" id="options-setup">
+          <div class="section-head">
+            <h3>Arena Options</h3>
+            <span class="hint">Every option is wired to real behaviour — saved in this browser and sent to the backend on start.</span>
+          </div>
+          <div id="setup-options-grid" class="options-grid"></div>
+          <p class="hint small">Memory scope: <strong>shared</strong> lets both players use all saved games; <strong>isolated</strong> keeps each player's memory limited to their own games. All saved match records stay visible in Match Memory regardless of scope.</p>
         </div>
 
         <div class="setup-actions">
@@ -265,6 +287,7 @@
                 <span id="mode-pill" class="mode-pill">AI vs AI</span>
               </div>
               <div id="status-text" class="status-text">Waiting for game…</div>
+              <div id="match-elapsed" class="match-elapsed">Elapsed 0s</div>
 
               <div class="clocks-grid">
                 <div class="clock-card" id="total-clock-card">
@@ -302,6 +325,20 @@
               <div id="result-banner" class="result-banner" hidden></div>
             </div>
 
+            <div class="panel activity-panel" id="activity-panel">
+              <div class="panel-title chat-title">Thinking &amp; Activity <span class="chat-limit">provider-exposed output only</span>
+                <button id="btn-activity-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="activity-body">👁 Open Thinking / Activity</button>
+              </div>
+              <div id="activity-body" hidden>
+                <div id="activity-meta" class="activity-meta">No active model request.</div>
+                <div id="activity-note" class="activity-note"></div>
+                <div class="activity-label" id="activity-reasoning-label" hidden>Exposed reasoning / progress</div>
+                <div id="activity-reasoning" class="activity-stream" hidden></div>
+                <div class="activity-label" id="activity-content-label" hidden>Streamed response output</div>
+                <div id="activity-content" class="activity-stream" hidden></div>
+              </div>
+            </div>
+
             <div class="panel review-panel" id="review-panel" hidden>
               <div class="panel-title chat-title">Final Reviews <span class="chat-limit">after the game · AI reflections</span></div>
               <div class="review-messages" id="review-messages" aria-live="polite"></div>
@@ -311,9 +348,10 @@
               <div class="panel-title chat-title">Table Talk <span class="chat-limit">optional · max 10 words</span></div>
               <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
               <div class="chat-input-row">
-                <input id="chat-input" type="text" maxlength="80" placeholder="Say something… (optional, max 10 words)" autocomplete="off" aria-label="Table talk message">
+                <input id="chat-input" type="text" maxlength="160" placeholder="Say something… (optional, max 10 words)" autocomplete="off" aria-label="Table talk message">
                 <button id="chat-send" class="btn btn-primary btn-sm" type="button">Send</button>
               </div>
+              <div class="chat-meta"><span id="chat-count" class="chat-count">0 / 10 words</span></div>
               <div class="chat-error" id="chat-error"></div>
             </div>
 
@@ -365,6 +403,7 @@
             </div>
             <div class="field-row">
               <label class="field grow"><span>Reasoning effort</span><select id="swap-effort"></select></label>
+              <label class="field checkbox-field"><span>Stream output</span><input id="swap-stream" type="checkbox" checked></label>
               <button class="btn btn-ghost btn-sm" id="swap-test" type="button">Test connection</button>
             </div>
             <div id="swap-result" class="test-result" hidden></div>
@@ -410,6 +449,9 @@
             </div>
           </div>
           <div id="settings-clock-hint" class="clock-hint"></div>
+          <hr class="modal-sep">
+          <h4 class="modal-subtitle">Arena Options <span class="hint">Applies immediately to the live match</span></h4>
+          <div id="settings-options-grid" class="options-grid"></div>
           <div id="settings-error" class="form-error" role="alert"></div>
           <div class="modal-actions">
             <button class="btn btn-ghost" type="button" data-close="settings-modal">Cancel</button>
@@ -450,6 +492,41 @@
             <button class="btn btn-ghost" type="button" data-close="result-modal">View Board</button>
             <button id="btn-result-pgn" class="btn btn-ghost" type="button">Export PGN</button>
             <button id="btn-result-new" class="btn btn-primary" type="button">New Match</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============================ MEMORY MODAL =========================== -->
+    <div id="memory-modal" class="modal-backdrop" hidden>
+      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="memory-title">
+        <div class="modal-head">
+          <h3 id="memory-title">Match Memory</h3>
+          <button class="modal-close" type="button" data-close="memory-modal" aria-label="Close">✕</button>
+        </div>
+        <div class="modal-body">
+          <p class="hint">Persistent match records with PGN, moves, comments, final reviews and objectively recorded mistakes/timeouts. Memory context is budgeted and identity-aware; deleting records removes them from future model memory too.</p>
+          <div class="memory-toolbar">
+            <input id="memory-search" type="search" placeholder="Search players, models, openings, result…" aria-label="Search match history">
+            <select id="memory-side" aria-label="Filter by side player kind">
+              <option value="">All sides</option>
+              <option value="ai">AI player involved</option>
+              <option value="human">Human player involved</option>
+            </select>
+            <select id="memory-result" aria-label="Filter by result">
+              <option value="">Any result</option>
+              <option value="1-0">White wins (1-0)</option>
+              <option value="0-1">Black wins (0-1)</option>
+              <option value="1/2-1/2">Draw (½-½)</option>
+            </select>
+            <button id="memory-search-btn" class="btn btn-primary btn-sm" type="button">Search</button>
+            <button id="memory-export" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
+            <button id="memory-clear" class="btn btn-danger-ghost btn-sm" type="button">Clear All</button>
+          </div>
+          <div id="memory-status" class="memory-status"></div>
+          <div class="memory-layout">
+            <div id="memory-list" class="memory-list" aria-live="polite"></div>
+            <div id="memory-detail" class="memory-detail"><div class="memory-empty">Select a match to inspect its full record, reviews, mistakes and PGN.</div></div>
           </div>
         </div>
       </div>

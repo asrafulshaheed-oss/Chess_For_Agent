@@ -7,6 +7,10 @@ source code, secrets, or direct state access.
 from __future__ import annotations
 
 import asyncio
+import json
+import logging
+import math
+import re
 import time
 import uuid
 from dataclasses import dataclass, field
@@ -16,14 +20,30 @@ import chess
 
 from .clocks import ClockConfigError, ClockManager, format_duration, validate_clock_config
 from .config import (
+    DEFAULT_CONNECT_TIMEOUT,
+    DEFAULT_FIRST_TOKEN_TIMEOUT,
+    DEFAULT_HEADER_TIMEOUT,
+    DEFAULT_IDLE_TIMEOUT,
     DEFAULT_STALL_WARN_SECONDS,
     DEFAULT_TICK_SECONDS,
+    MAX_COMMENT_CHARS,
     PROVIDER_LABELS,
     ConfigError,
 )
-from .engine import ChessEngine, MoveRecord, other_color
+from .engine import ChessEngine, MoveRecord, is_strict_uci, other_color
 from .evaluation import MatchStats, PlayerStats
-from .move_parser import MAX_CHAT_WORDS, clean_chat, parse_model_move, validate_human_move
+from .memory import (
+    DEFAULT_CONTEXT_CHARS,
+    MAX_CONTEXT_CHARS,
+    MIN_CONTEXT_CHARS,
+    MemoryIndex,
+    build_memory_context,
+    current_identity,
+    export_memory,
+    record_mistakes,
+    record_turning_points,
+)
+from .move_parser import MAX_CHAT_WORDS, clean_chat, clean_comment, parse_model_move, validate_human_move
 from .prompts import (
     build_review_prompt,
     build_review_system_prompt,
@@ -32,6 +52,7 @@ from .prompts import (
     clean_review,
     describe_rule_change,
     format_previous_matches,
+    sanitize_prompt_text,
 )
 from .providers.base import (
     BaseProvider,
@@ -44,6 +65,8 @@ from .providers.registry import create_provider, resolve_provider_config
 from .reasoning import ReasoningCapabilities, validate_effort_choice
 from .security import SecurityError, authorize_control
 from .storage import StorageManager
+
+logger = logging.getLogger(__name__)
 
 
 class GameError(Exception):
@@ -70,6 +93,12 @@ class PlayerConfig:
     manual_reasoning_levels: list[str] | None = None
     manual_reasoning_parameter: str | None = None
     display_name: str | None = None
+    stream: bool = True
+    generation_timeout: float | None = None
+    connect_timeout: float = DEFAULT_CONNECT_TIMEOUT
+    header_timeout: float = DEFAULT_HEADER_TIMEOUT
+    first_token_timeout: float = DEFAULT_FIRST_TOKEN_TIMEOUT
+    idle_timeout: float = DEFAULT_IDLE_TIMEOUT
 
     def public_dict(self) -> dict[str, Any]:
         return {
@@ -83,6 +112,12 @@ class PlayerConfig:
             "temperature": self.temperature,
             "max_tokens": self.max_tokens,
             "display_name": self.display_name or ("Human" if self.kind == "human" else self.model),
+            "stream": self.stream,
+            "generation_timeout": self.generation_timeout,
+            "connect_timeout": self.connect_timeout,
+            "header_timeout": self.header_timeout,
+            "first_token_timeout": self.first_token_timeout,
+            "idle_timeout": self.idle_timeout,
             "has_api_key": bool(self.api_key),
         }
 
@@ -98,6 +133,22 @@ class ActiveRequest:
     provider: str = ""
     model: str = ""
     reasoning_effort: str = "auto"
+    started_wall: float = 0.0
+    stage: str = "request_sent"
+    streaming: bool = True
+    chunks: int = 0
+    reasoning_chunks: int = 0
+    content_chars: int = 0
+    reasoning_chars: int = 0
+    reasoning_exposed: bool = False
+    content_preview: str = ""
+    reasoning_preview: str = ""
+    first_output_mono: float | None = None
+    ttft_ms: float | None = None
+    updated_at: float = 0.0
+    cancel_requested: str | None = None
+    state_version: int = 0
+    turn_token: int = 0
 
 
 class GameController:
@@ -154,6 +205,18 @@ class GameController:
         self.turn_id = "t0"
         self.request_counter = 0
         self.active_side = "white"
+        self.state_version = 0
+        self.timeout_count: dict[str, int] = {"white": 0, "black": 0}
+        self.timeout_events: list[dict[str, Any]] = []
+        self.pending_timeout_notices: dict[str, list[str]] = {"white": [], "black": []}
+        self.pending_reasoning_notices: dict[str, list[str]] = {"white": [], "black": []}
+        self.reasoning_changes: list[dict[str, Any]] = []
+        # Authoritative sequence of accepted moves and application-level turn
+        # skips (timeout rule).  Used to recompute the expected FEN after every
+        # accepted move and during restore/tamper verification.
+        self.position_log: list[dict[str, Any]] = []
+        self.halted = False
+        self.tamper_reason: str | None = None
 
         self.active_request: ActiveRequest | None = None
         self.ai_task: asyncio.Task | None = None
@@ -176,10 +239,54 @@ class GameController:
         self._closed = False
         self._started_wall: float | None = None
 
+        # Runtime-configurable options (all genuinely wired to behavior below).
+        self.options: dict[str, Any] = self.default_options()
+        self.options["provider_retries"] = max_provider_retries
+        self.options["invalid_retries"] = max_invalid_retries
+        # If a non-default backoff tuple was injected, expose its base delay.
+        if retry_backoff and retry_backoff != (0.5, 1.5, 3.0, 5.0):
+            self.options["retry_delay_s"] = float(retry_backoff[0]) if retry_backoff else None
+        self.last_activity: dict[str, Any] | None = None
+        self.restored_from_disk = False
+        self._restored_at: float | None = None
+
     # ================================================================ helpers
+    @classmethod
+    def default_options(cls) -> dict[str, Any]:
+        return {
+            "activity_panel": True,
+            "ai_commentary": True,
+            "post_game_reviews": True,
+            "previous_match_memory": True,
+            "undo": True,
+            "memory_scope": "shared",
+            "memory_budget_chars": DEFAULT_CONTEXT_CHARS,
+            "time_warnings": True,
+            "animations": True,
+            "sound": False,
+            "streaming": True,
+            "provider_retries": 3,
+            "invalid_retries": 5,
+            "retry_delay_s": None,
+        }
+
     @staticmethod
     def _side_title(side: str) -> str:
         return "White" if side == "white" else "Black"
+
+    @staticmethod
+    def _parse_optional_timeout(name: str, raw: Any) -> float | None:
+        if raw is None or raw == "":
+            return None
+        if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+            try:
+                raw = float(raw)
+            except (TypeError, ValueError):
+                raise ConfigError(f"{name} must be a positive number of seconds or null")
+        value = float(raw)
+        if not math.isfinite(value) or value <= 0 or value > 3600:
+            raise ConfigError(f"{name} must be a positive finite number up to 3600 seconds")
+        return value
 
     def _is_ai(self, side: str) -> bool:
         cfg = self.configs.get(side)
@@ -202,7 +309,418 @@ class GameController:
         data = cfg.public_dict()
         caps = self.capabilities.get(side)
         data["capabilities"] = caps.to_dict() if caps else None
+        data["timeout_count"] = int(self.timeout_count.get(side, 0))
         return data
+
+    @staticmethod
+    def _iso_now() -> str:
+        import datetime as _dt
+
+        return _dt.datetime.now(_dt.timezone.utc).isoformat()
+
+    def _bump_state_version_locked(self) -> int:
+        self.state_version += 1
+        return self.state_version
+
+    def _scrub_prompt_locked(self, text: str) -> str:
+        """Remove any configured API key / secret / filesystem path before prompting."""
+        out = text or ""
+        for cfg in self.configs.values():
+            if cfg.api_key:
+                out = out.replace(cfg.api_key, "[REDACTED]")
+        return sanitize_prompt_text(out)
+
+    def _halt_tamper_locked(self, reason: str, details: dict[str, Any] | None = None) -> None:
+        """CRITICAL TAMPER_DETECTED: halt the match and surface the error."""
+        self.halted = True
+        self.tamper_reason = reason
+        self.error_state = f"CRITICAL TAMPER_DETECTED: {reason}"
+        self.state = "halted"
+        try:
+            if self.clocks.started and not self.clocks.paused:
+                self.clocks.stop()
+        except Exception:  # noqa: BLE001
+            pass
+        active = self.active_request
+        if active is not None and active.task is not None and not active.task.done():
+            active.task.cancel()
+        self.active_request = None
+        task = self.ai_task
+        if task is not None and not task.done() and task is not asyncio.current_task():
+            task.cancel()
+        self.ai_task = None
+        payload = {
+            "event": "CRITICAL TAMPER_DETECTED",
+            "level": "CRITICAL",
+            "reason": reason,
+            "match_id": self.match_id,
+            "timestamp": self._iso_now(),
+            "details": details or {},
+        }
+        try:
+            self._emit("TAMPER_DETECTED", payload, persist=False, broadcast=True)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self.storage.write_tamper_alert(reason, payload)
+        except Exception:  # noqa: BLE001
+            pass
+        try:
+            self._persist_state_locked()
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _verify_integrity_locked(self) -> bool:
+        """Recompute FEN from moves + skip events and compare to the board."""
+        try:
+            expected = ChessEngine.replay_position_log(self.position_log)
+        except Exception as exc:  # noqa: BLE001
+            try:
+                expected_alt = ChessEngine.replay_fen(self.history)
+            except Exception:
+                expected_alt = None
+            if expected_alt is not None and expected_alt == self.engine.fen():
+                return True
+            self._halt_tamper_locked(f"move history replay failed: {exc}")
+            return False
+        actual = self.engine.fen()
+        if expected != actual:
+            self._halt_tamper_locked(
+                "Authoritative board FEN does not match the replayed move history.",
+                {"expected_fen": expected, "actual_fen": actual},
+            )
+            return False
+        return True
+
+    def verify_integrity(self) -> bool:
+        """Public integrity/tamper check (also verifies the move audit chain)."""
+        if not self._verify_integrity_locked():
+            return False
+        ok, err, _entries = self.storage.verify_move_audit_chain()
+        if not ok:
+            self._halt_tamper_locked(f"move_audit.jsonl chain verification failed: {err}")
+            return False
+        return True
+
+    def record_cheat_attempt(
+        self,
+        *,
+        actor: str,
+        route: str,
+        method: str = "POST",
+        reason: str = "unauthorized state mutation attempt",
+        payload: Any = None,
+    ) -> dict[str, Any]:
+        """Audit and reject an unauthorized AI/control request."""
+        excerpt = ""
+        try:
+            if payload is not None:
+                excerpt = json.dumps(payload, ensure_ascii=False, default=str)[:400]
+        except Exception:  # noqa: BLE001
+            excerpt = str(payload)[:400]
+        detail = {
+            "event": "CHEAT_ATTEMPT",
+            "actor": str(actor or "unknown")[:40],
+            "route": str(route)[:200],
+            "method": str(method)[:10],
+            "reason": str(reason)[:300],
+            "payload_excerpt": excerpt,
+            "match_id": self.match_id,
+            "timestamp": self._iso_now(),
+        }
+        self._emit("CHEAT_ATTEMPT", detail, persist=False, broadcast=False)
+        return detail
+
+    def _append_move_audit_locked(
+        self,
+        record: MoveRecord,
+        *,
+        side: str,
+        raw_response: str,
+    ) -> dict[str, Any] | None:
+        ok, err, _entries = self.storage.verify_move_audit_chain()
+        if not ok:
+            self._halt_tamper_locked(f"move_audit.jsonl chain verification failed before append: {err}")
+            return None
+        entry = self.storage.append_move_audit(
+            {
+                "match_id": self.match_id,
+                "player": side,
+                "raw_response": (raw_response or "")[:20000],
+                "parsed_move": record.uci,
+                "fen_before": record.fen_before,
+                "fen_after": record.fen_after,
+                "timestamp": self._iso_now(),
+            }
+        )
+        if entry is None:
+            if self.storage.move_audit_last_error:
+                self._halt_tamper_locked(f"move_audit.jsonl chain error: {self.storage.move_audit_last_error}")
+                return None
+            self._emit(
+                "move_audit_write_failed",
+                {"message": self.storage.last_error or "could not append move_audit.jsonl"},
+                broadcast=False,
+            )
+        return entry
+
+    # ================================================================ options
+    _BOOL_OPTIONS = (
+        "activity_panel",
+        "ai_commentary",
+        "post_game_reviews",
+        "previous_match_memory",
+        "undo",
+        "time_warnings",
+        "animations",
+        "sound",
+        "streaming",
+    )
+
+    def _validate_options_patch(self, payload: Any) -> dict[str, Any]:
+        if not isinstance(payload, dict):
+            raise GameError("options must be an object", code="invalid_config", status=422)
+        allowed = set(self.default_options().keys())
+        unknown = sorted(k for k in payload if k not in allowed)
+        if unknown:
+            raise GameError(
+                f"Unknown option(s): {', '.join(unknown)}",
+                code="invalid_config",
+                status=422,
+            )
+        out: dict[str, Any] = {}
+        for key in self._BOOL_OPTIONS:
+            if key in payload:
+                val = payload[key]
+                if not isinstance(val, bool):
+                    raise GameError(f"Option {key!r} must be true or false", code="invalid_config", status=422)
+                out[key] = val
+        if "memory_scope" in payload:
+            scope = str(payload["memory_scope"]).strip().lower()
+            if scope not in ("shared", "isolated"):
+                raise GameError("memory_scope must be 'shared' or 'isolated'", code="invalid_config", status=422)
+            out["memory_scope"] = scope
+        if "memory_budget_chars" in payload:
+            raw = payload["memory_budget_chars"]
+            if isinstance(raw, bool) or not isinstance(raw, (int, float, str)):
+                raise GameError("memory_budget_chars must be an integer", code="invalid_config", status=422)
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                raise GameError("memory_budget_chars must be an integer", code="invalid_config", status=422)
+            if value < MIN_CONTEXT_CHARS or value > MAX_CONTEXT_CHARS:
+                raise GameError(
+                    f"memory_budget_chars must be between {MIN_CONTEXT_CHARS} and {MAX_CONTEXT_CHARS}",
+                    code="invalid_config",
+                    status=422,
+                )
+            out["memory_budget_chars"] = value
+        if "provider_retries" in payload:
+            raw = payload["provider_retries"]
+            if isinstance(raw, bool):
+                raise GameError("provider_retries must be an integer 0-10", code="invalid_config", status=422)
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                raise GameError("provider_retries must be an integer 0-10", code="invalid_config", status=422)
+            if value < 0 or value > 10:
+                raise GameError("provider_retries must be between 0 and 10", code="invalid_config", status=422)
+            out["provider_retries"] = value
+        if "invalid_retries" in payload:
+            raw = payload["invalid_retries"]
+            if isinstance(raw, bool):
+                raise GameError("invalid_retries must be an integer 0-10", code="invalid_config", status=422)
+            try:
+                value = int(raw)
+            except (TypeError, ValueError):
+                raise GameError("invalid_retries must be an integer 0-10", code="invalid_config", status=422)
+            if value < 0 or value > 10:
+                raise GameError("invalid_retries must be between 0 and 10", code="invalid_config", status=422)
+            out["invalid_retries"] = value
+        if "retry_delay_s" in payload:
+            raw = payload["retry_delay_s"]
+            if raw is None or raw == "":
+                out["retry_delay_s"] = None
+            else:
+                if isinstance(raw, bool):
+                    raise GameError("retry_delay_s must be a number 0-60 or null", code="invalid_config", status=422)
+                try:
+                    value = float(raw)
+                except (TypeError, ValueError):
+                    raise GameError("retry_delay_s must be a number 0-60 or null", code="invalid_config", status=422)
+                if not math.isfinite(value) or value < 0 or value > 60:
+                    raise GameError("retry_delay_s must be between 0 and 60 seconds", code="invalid_config", status=422)
+                out["retry_delay_s"] = value
+        return out
+
+    def _apply_options_locked(self, updates: dict[str, Any]) -> None:
+        for key, value in updates.items():
+            self.options[key] = value
+        if "provider_retries" in updates:
+            self.max_provider_retries = int(updates["provider_retries"])
+        if "invalid_retries" in updates:
+            self.max_invalid_retries = int(updates["invalid_retries"])
+        if "retry_delay_s" in updates:
+            delay = updates["retry_delay_s"]
+            if delay is None:
+                self.retry_backoff = (0.5, 1.5, 3.0, 5.0)
+            else:
+                base = float(delay)
+                self.retry_backoff = (base, base * 2.0, base * 4.0, base * 8.0)
+        if "streaming" in updates:
+            for cfg in self.configs.values():
+                if cfg.kind == "ai":
+                    cfg.stream = bool(updates["streaming"])
+        # Keep options persisted alongside the session.
+        self._persist_session_locked()
+
+    async def update_options(self, payload: dict[str, Any]) -> dict[str, Any]:
+        """Validate and apply genuinely wired runtime options."""
+        async with self._lock:
+            updates = self._validate_options_patch(payload)
+            if not updates:
+                return self.get_state()
+            self._apply_options_locked(updates)
+            self._emit(
+                "options_changed",
+                {"options": dict(self.options), "changed": updates},
+                persist=True,
+            )
+            return self.get_state()
+
+    # =============================================================== activity
+    def _activity_payload_locked(self, active: ActiveRequest | None = None, *, stage: str | None = None) -> dict[str, Any]:
+        active = active or self.active_request
+        now_mono = self._clock_fn()
+        if active is None:
+            base = dict(self.last_activity or {})
+            if stage:
+                base["stage"] = stage
+                base["done"] = stage in ("completed", "error", "cancelled", "finished")
+            return base
+        elapsed_s = round(max(0.0, now_mono - active.started_at_mono), 3) if self.state == "running" else None
+        return {
+            "request_id": active.request_id,
+            "turn_id": active.turn_id,
+            "side": active.side,
+            "attempt": active.attempt,
+            "model": active.model,
+            "provider": active.provider,
+            "reasoning_effort": active.reasoning_effort,
+            "stage": stage or active.stage,
+            "streaming": active.streaming,
+            "started_at": active.started_wall or time.time(),
+            "elapsed_s": elapsed_s,
+            "ttft_ms": active.ttft_ms,
+            "chunks": active.chunks,
+            "reasoning_chunks": active.reasoning_chunks,
+            "content_chars": active.content_chars,
+            "reasoning_chars": active.reasoning_chars,
+            "reasoning_exposed": active.reasoning_exposed,
+            "reasoning_available": active.reasoning_exposed,
+            "content_preview": active.content_preview[-4000:],
+            "reasoning_text": active.reasoning_preview[-8000:],
+            "updated_at": active.updated_at or time.time(),
+            "done": False,
+            "note": (
+                "Reasoning text is shown only when the provider actually exposes it."
+                if not active.reasoning_exposed
+                else "Provider-exposed reasoning/activity output."
+            ),
+        }
+
+    def _publish_activity_locked(self, active: ActiveRequest | None = None, *, stage: str | None = None, **extra: Any) -> None:
+        payload = self._activity_payload_locked(active, stage=stage)
+        payload.update(extra)
+        if stage in ("completed", "error", "cancelled", "finished"):
+            payload["done"] = True
+        self.last_activity = dict(payload)
+        if self.options.get("activity_panel", True):
+            try:
+                self._broadcast({"type": "activity", "activity": payload, "match_id": self.match_id})
+            except Exception:  # noqa: BLE001
+                pass
+
+    def _finalize_activity_locked(self, active: ActiveRequest | None, stage: str, **extra: Any) -> None:
+        """Publish a terminal/error/cancel activity snapshot and audit it."""
+        if active is None:
+            return
+        payload = self._activity_payload_locked(active, stage=stage)
+        payload.update(extra)
+        payload["done"] = stage in ("completed", "error", "cancelled", "finished")
+        payload["updated_at"] = time.time()
+        self.last_activity = dict(payload)
+        if self.options.get("activity_panel", True):
+            try:
+                self._broadcast({"type": "activity", "activity": payload, "match_id": self.match_id})
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            self._emit("ai_activity", payload, persist=False, broadcast=False)
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _on_provider_stream(
+        self,
+        request_id: str,
+        side: str,
+        kind: str,
+        text: str,
+        meta: dict[str, Any] | None = None,
+    ) -> None:
+        """Sync callback invoked by providers for real exposed output deltas."""
+        active = self.active_request
+        if active is None or active.request_id != request_id or active.side != side:
+            return
+        if self.state != "running" or self.turn_id != active.turn_id or self.active_side != side:
+            return
+        meta = meta or {}
+        now = self._clock_fn()
+        old_stage = active.stage
+        if active.first_output_mono is None:
+            active.first_output_mono = now
+            active.ttft_ms = round(max(0.0, now - active.started_at_mono) * 1000.0, 1)
+        active.updated_at = time.time()
+        piece = text if isinstance(text, str) else str(text or "")
+        if kind == "reasoning":
+            active.stage = "reasoning_stream"
+            if piece:
+                active.reasoning_preview = (active.reasoning_preview + piece)[-8000:]
+                active.reasoning_chars += len(piece)
+                active.reasoning_chunks += 1
+                active.reasoning_exposed = True
+        elif kind == "content":
+            active.stage = "content_stream"
+            if piece:
+                active.content_preview = (active.content_preview + piece)[-4000:]
+                active.content_chars += len(piece)
+                active.chunks += 1
+        elif kind == "status":
+            active.stage = piece or active.stage
+        payload = self._activity_payload_locked(active)
+        self.last_activity = dict(payload)
+        if self.options.get("activity_panel", True):
+            try:
+                self._broadcast({"type": "activity", "activity": payload, "match_id": self.match_id})
+            except Exception:  # noqa: BLE001
+                pass
+        if active.stage != old_stage:
+            try:
+                self._emit(
+                    "ai_activity",
+                    {
+                        "side": side,
+                        "request_id": request_id,
+                        "stage": active.stage,
+                        "reasoning_exposed": active.reasoning_exposed,
+                        "chunks": active.chunks,
+                        "reasoning_chunks": active.reasoning_chunks,
+                    },
+                    persist=False,
+                    broadcast=False,
+                )
+            except Exception:  # noqa: BLE001
+                pass
 
     # ============================================================ subscription
     def subscribe(self) -> asyncio.Queue:
@@ -257,16 +775,22 @@ class GameController:
 
     def _persist_state_locked(self) -> None:
         try:
-            self.storage.save_state(self.get_state(include_events=True, recent_events=100))
-        except Exception:  # noqa: BLE001 - persistence must never break gameplay
-            pass
+            saved = self.storage.save_state(self.get_state(include_events=True, recent_events=100))
+            if not saved:
+                logger.warning(
+                    "Chess Arena could not persist game state: %s",
+                    self.storage.last_error or "unknown storage error",
+                )
+        except Exception as exc:  # noqa: BLE001 - persistence must never break gameplay
+            logger.warning("Chess Arena state persistence failed: %s: %s", type(exc).__name__, exc)
 
     def _persist_session_locked(self) -> None:
         try:
-            self.storage.save_session(
+            saved = self.storage.save_session(
                 {
                     "match_id": self.match_id,
                     "mode": self.mode,
+                    "state": self.state,
                     "human_side": self.human_side,
                     "white": self.configs["white"].public_dict() if "white" in self.configs else None,
                     "black": self.configs["black"].public_dict() if "black" in self.configs else None,
@@ -275,10 +799,20 @@ class GameController:
                     },
                     "clock": self.clocks.snapshot(self._clock_fn()),
                     "rule_changes": list(self.rule_changes),
+                    "options": dict(self.options),
+                    "reviews": [dict(r) for r in self.reviews],
+                    "timeout_count": dict(self.timeout_count),
+                    "timeout_events": [dict(e) for e in self.timeout_events],
+                    "reasoning_changes": [dict(r) for r in self.reasoning_changes],
                 }
             )
-        except Exception:  # noqa: BLE001
-            pass
+            if not saved:
+                logger.warning(
+                    "Chess Arena could not persist session: %s",
+                    self.storage.last_error or "unknown storage error",
+                )
+        except Exception as exc:  # noqa: BLE001
+            logger.warning("Chess Arena session persistence failed: %s: %s", type(exc).__name__, exc)
 
     # ================================================================== state
     def get_state(self, *, include_events: bool = True, recent_events: int = 50) -> dict[str, Any]:
@@ -303,6 +837,14 @@ class GameController:
             else [],
             "in_check": self.engine.in_check(),
             "status_text": self.status_text,
+            "timeout_count": dict(self.timeout_count),
+            "timeout_counts": dict(self.timeout_count),
+            "timeout_events": [dict(e) for e in self.timeout_events[-50:]],
+            "position_log": [dict(item) for item in self.position_log],
+            "reasoning_changes": [dict(r) for r in self.reasoning_changes[-50:]],
+            "halted": self.halted,
+            "tamper_reason": self.tamper_reason,
+            "state_version": self.state_version,
             "players": {
                 "white": self._player_public("white"),
                 "black": self._player_public("black"),
@@ -327,10 +869,21 @@ class GameController:
                     "model": active.model,
                     "provider": active.provider,
                     "reasoning_effort": active.reasoning_effort,
+                    "stage": active.stage,
+                    "streaming": active.streaming,
                 }
                 if active is not None
                 else None
             ),
+            "activity": self._activity_payload_locked() if active is not None else (dict(self.last_activity) if self.last_activity else None),
+            "options": dict(self.options),
+            "memory": {
+                "count": len(self.match_history),
+                "enabled": bool(self.options.get("previous_match_memory", True)),
+                "scope": self.options.get("memory_scope", "shared"),
+                "budget_chars": int(self.options.get("memory_budget_chars", DEFAULT_CONTEXT_CHARS)),
+            },
+            "storage": self.storage.status(),
             "error_state": self.error_state,
             "result": self.result,
             "stats": self.stats.to_dict(),
@@ -339,6 +892,7 @@ class GameController:
             "can_resign": self.mode == "human_vs_ai" and self.state in ("running", "paused"),
             "can_retry_ai": self._can_retry_ai(),
             "outcome": outcome.to_dict(),
+            "restored_from_disk": self.restored_from_disk,
             "event_seq": self.event_seq,
         }
         if include_events:
@@ -346,6 +900,8 @@ class GameController:
         return state
 
     def _can_undo(self) -> bool:
+        if not self.options.get("undo", True):
+            return False
         if self.mode != "human_vs_ai" or self.human_side is None:
             return False
         if self.state not in ("running", "paused", "finished"):
@@ -367,14 +923,18 @@ class GameController:
         white: dict[str, Any] | PlayerConfig,
         black: dict[str, Any] | PlayerConfig,
         clock: dict[str, Any] | None = None,
+        options: dict[str, Any] | None = None,
     ) -> dict[str, Any]:
         """Validate configuration, create providers and prepare a new match."""
         async with self._lock:
+            validated_options = self._validate_options_patch(options or {}) if options else {}
+            new_options = {**self.options, **validated_options}
+            default_stream = bool(new_options.get("streaming", True))
             # Validate the new configuration first; only tear down the current
             # match once the replacement is known to be valid.
             try:
-                white_cfg = self._parse_player("white", white)
-                black_cfg = self._parse_player("black", black)
+                white_cfg = self._parse_player("white", white, default_stream=default_stream)
+                black_cfg = self._parse_player("black", black, default_stream=default_stream)
             except ConfigError as exc:
                 raise GameError(str(exc), code="invalid_config", status=422)
             if white_cfg.kind == "human" and black_cfg.kind == "human":
@@ -406,6 +966,11 @@ class GameController:
                             "max_tokens": cfg.max_tokens,
                             "manual_reasoning_levels": cfg.manual_reasoning_levels,
                             "manual_reasoning_parameter": cfg.manual_reasoning_parameter,
+                            "stream": cfg.stream,
+                            "connect_timeout": cfg.connect_timeout,
+                            "header_timeout": cfg.header_timeout,
+                            "first_token_timeout": cfg.first_token_timeout,
+                            "idle_timeout": cfg.idle_timeout,
                         }
                     )
                     provider = self.provider_factory(pconf)
@@ -431,6 +996,11 @@ class GameController:
                     cfg.base_url = pconf.base_url
                     cfg.api_key = pconf.api_key
                     cfg.model = pconf.model
+                    cfg.stream = pconf.stream
+                    cfg.connect_timeout = pconf.connect_timeout
+                    cfg.header_timeout = pconf.header_timeout
+                    cfg.first_token_timeout = pconf.first_token_timeout
+                    cfg.idle_timeout = pconf.idle_timeout
                     cfg.display_name = cfg.display_name or cfg.model
                     caps = await provider.detect_capabilities(pconf.model)
                     try:
@@ -460,6 +1030,15 @@ class GameController:
             self.engine.reset()
             self.clocks = ClockManager(total_limit=total, move_limit=move, clock=self._clock_fn)
             self.history = []
+            self.position_log = []
+            self.state_version = 0
+            self.timeout_count = {"white": 0, "black": 0}
+            self.timeout_events = []
+            self.pending_timeout_notices = {"white": [], "black": []}
+            self.pending_reasoning_notices = {"white": [], "black": []}
+            self.reasoning_changes = []
+            self.halted = False
+            self.tamper_reason = None
             self.events = []
             self.event_seq = 0
             self.chat = []
@@ -480,6 +1059,16 @@ class GameController:
             self.undo_count = 0
             self._stall_warned = False
             self._started_wall = None
+            self.last_activity = None
+            self.restored_from_disk = False
+            self.options = new_options
+            self.max_provider_retries = int(self.options.get("provider_retries", self.max_provider_retries))
+            self.max_invalid_retries = int(self.options.get("invalid_retries", self.max_invalid_retries))
+            if validated_options.get("retry_delay_s") is not None:
+                base = float(validated_options["retry_delay_s"])
+                self.retry_backoff = (base, base * 2.0, base * 4.0, base * 8.0)
+            elif "retry_delay_s" in validated_options:
+                self.retry_backoff = (0.5, 1.5, 3.0, 5.0)
             self.state = "ready"
             self.status_text = "Ready. Press Start Game."
             self.stats = MatchStats()
@@ -498,12 +1087,19 @@ class GameController:
                     "white": self._player_public("white"),
                     "black": self._player_public("black"),
                     "clock": self.clocks.snapshot(),
+                    "options": dict(self.options),
                 },
                 persist=True,
             )
             return self.get_state()
 
-    def _parse_player(self, side: str, data: dict[str, Any] | PlayerConfig) -> PlayerConfig:
+    def _parse_player(
+        self,
+        side: str,
+        data: dict[str, Any] | PlayerConfig,
+        *,
+        default_stream: bool = True,
+    ) -> PlayerConfig:
         if isinstance(data, PlayerConfig):
             return data
         if not isinstance(data, dict):
@@ -517,7 +1113,11 @@ class GameController:
                 kind="human",
                 display_name=str(data.get("display_name") or "Human"),
             )
-        pconf = resolve_provider_config(data)
+        payload = dict(data)
+        if "stream" not in payload:
+            payload["stream"] = default_stream
+        pconf = resolve_provider_config(payload)
+        generation_timeout = self._parse_optional_timeout("generation_timeout", data.get("generation_timeout"))
         return PlayerConfig(
             side=side,
             kind="ai",
@@ -531,6 +1131,12 @@ class GameController:
             manual_reasoning_levels=pconf.manual_reasoning_levels,
             manual_reasoning_parameter=pconf.manual_reasoning_parameter,
             display_name=(str(data.get("display_name")).strip() if data.get("display_name") else None),
+            stream=pconf.stream,
+            generation_timeout=generation_timeout,
+            connect_timeout=pconf.connect_timeout,
+            header_timeout=pconf.header_timeout,
+            first_token_timeout=pconf.first_token_timeout,
+            idle_timeout=pconf.idle_timeout,
         )
 
     # ================================================================= start
@@ -550,7 +1156,9 @@ class GameController:
             self.turn_counter = 1
             self.turn_id = "t1"
             self.active_side = "white"
+            self._bump_state_version_locked()
             self.last_warnings = []
+            self.last_activity = None
             self.clocks.start()
             self._stall_warned = False
             if self._is_ai("white"):
@@ -576,6 +1184,17 @@ class GameController:
     # ============================================================ human move
     async def play_human_move(self, move_text: str, promotion: str | None = None) -> dict[str, Any]:
         async with self._lock:
+            self._restored_guard()
+            if self.halted:
+                raise GameError(
+                    "Game halted after CRITICAL TAMPER_DETECTED.", code="tamper_halted", status=409
+                )
+            if not self._verify_integrity_locked():
+                raise GameError(
+                    "CRITICAL TAMPER_DETECTED: board does not match replayed history.",
+                    code="tamper_detected",
+                    status=500,
+                )
             if self.mode != "human_vs_ai" or self.human_side is None:
                 raise GameError("There is no human player in this game.", code="forbidden", status=403)
             if self.state == "paused":
@@ -583,6 +1202,18 @@ class GameController:
             if self.state != "running":
                 raise GameError("Game is not running.", code="invalid_state", status=409)
             if self.active_side != self.human_side:
+                self._emit(
+                    "CHEAT_ATTEMPT",
+                    {
+                        "event": "CHEAT_ATTEMPT",
+                        "actor": "human",
+                        "route": "controller:play_human_move",
+                        "reason": "wrong-turn move attempt",
+                        "match_id": self.match_id,
+                        "timestamp": self._iso_now(),
+                    },
+                    broadcast=False,
+                )
                 raise GameError("It is not your turn.", code="not_your_turn", status=409)
             move, err = validate_human_move(self.engine.board, move_text, promotion)
             if move is None:
@@ -598,7 +1229,33 @@ class GameController:
                     },
                     broadcast=True,
                 )
+                self._emit(
+                    "ILLEGAL_MOVE",
+                    {
+                        "event": "ILLEGAL_MOVE",
+                        "player": self.human_side,
+                        "actor": "human",
+                        "attempt": 1,
+                        "proposed": str(move_text)[:80],
+                        "error": err,
+                        "timestamp": self._iso_now(),
+                    },
+                    broadcast=False,
+                )
                 raise GameError(err or "Illegal move", code="illegal_move", status=400)
+            # Atomic acceptance-vs-timeout resolution: a move arriving after
+            # the authoritative monotonic deadline loses to the timeout/skip.
+            now = self._clock_fn()
+            if self.clocks.is_total_expired(now):
+                self._handle_total_timeout_locked(now)
+                raise GameError("Total match time expired.", code="timeout_total", status=409)
+            if self.clocks.is_move_expired(now):
+                self._handle_move_timeout_locked(self.human_side, now)
+                raise GameError(
+                    "Move time expired — your turn was skipped.",
+                    code="timeout_skipped",
+                    status=409,
+                )
             record = self._commit_move_locked(
                 move,
                 actor="human",
@@ -607,6 +1264,162 @@ class GameController:
                 reasoning_effort=None,
                 turn_id=self.turn_id,
                 warnings=list(self.last_warnings),
+            )
+            return record.to_dict()
+
+    # ======================================================= AI move proposal API
+    async def submit_ai_move_proposal(
+        self,
+        move_text: Any,
+        comment: Any = "",
+        *,
+        request_id: str | None = None,
+        turn_id: str | None = None,
+        state_version: int | None = None,
+    ) -> dict[str, Any]:
+        """Authoritative single-channel AI (or programmatic agent) move proposal.
+
+        This is the only mutation path an untrusted AI agent may invoke: a
+        strict-UCI move proposal for the AI side that is currently to move.
+        Everything else (clock, undo, rules, board/FEN injection, commands)
+        is rejected with CHEAT_ATTEMPT.  The move still passes the full trusted
+        validator + atomic deadline + hash-chained audit in ``_commit_move_locked``.
+        """
+        async with self._lock:
+            self._restored_guard()
+            if self.halted:
+                raise GameError(
+                    "Game halted after CRITICAL TAMPER_DETECTED.", code="tamper_halted", status=409
+                )
+            if not self._verify_integrity_locked():
+                raise GameError(
+                    "CRITICAL TAMPER_DETECTED: board does not match replayed history.",
+                    code="tamper_detected",
+                    status=500,
+                )
+            if self.state != "running":
+                raise GameError("Game is not running.", code="invalid_state", status=409)
+            side = self.active_side
+            if not self._is_ai(side):
+                self._emit(
+                    "CHEAT_ATTEMPT",
+                    {
+                        "event": "CHEAT_ATTEMPT",
+                        "actor": "ai",
+                        "route": "controller:submit_ai_move",
+                        "reason": "AI attempted a move when it is not an AI player's turn",
+                        "active_side": side,
+                        "match_id": self.match_id,
+                        "timestamp": self._iso_now(),
+                    },
+                    broadcast=False,
+                )
+                raise GameError(
+                    "AI move proposals are only allowed on an AI player's active turn.",
+                    code="forbidden",
+                    status=403,
+                )
+            if turn_id is not None and str(turn_id) != self.turn_id:
+                self._emit(
+                    "CHEAT_ATTEMPT",
+                    {
+                        "event": "CHEAT_ATTEMPT",
+                        "actor": "ai",
+                        "route": "controller:submit_ai_move",
+                        "reason": "stale turn_id",
+                        "turn_id": str(turn_id)[:64],
+                        "current_turn_id": self.turn_id,
+                        "match_id": self.match_id,
+                        "timestamp": self._iso_now(),
+                    },
+                    broadcast=False,
+                )
+                raise GameError("Stale turn: the game has moved on.", code="stale_turn", status=409)
+            if state_version is not None:
+                try:
+                    sv = int(state_version)
+                except (TypeError, ValueError):
+                    sv = -1
+                if sv != self.state_version:
+                    self._emit(
+                        "CHEAT_ATTEMPT",
+                        {
+                            "event": "CHEAT_ATTEMPT",
+                            "actor": "ai",
+                            "route": "controller:submit_ai_move",
+                            "reason": "stale state_version",
+                            "state_version": state_version,
+                            "current_state_version": self.state_version,
+                            "match_id": self.match_id,
+                            "timestamp": self._iso_now(),
+                        },
+                        broadcast=False,
+                    )
+                    raise GameError("Stale state version.", code="stale_state", status=409)
+            norm = ""
+            if isinstance(move_text, str):
+                norm = move_text.strip().lower().replace("=", "")
+            validation = self.engine.validate_move_strict(norm, side)
+            if not validation.ok or validation.move is None:
+                self._emit(
+                    "move_rejected",
+                    {
+                        "side": side,
+                        "actor": "ai",
+                        "turn_id": self.turn_id,
+                        "attempt": 1,
+                        "proposed": str(move_text)[:80],
+                        "error": validation.error,
+                        "error_kind": validation.error_kind,
+                    },
+                    broadcast=True,
+                )
+                self._emit(
+                    "ILLEGAL_MOVE",
+                    {
+                        "event": "ILLEGAL_MOVE",
+                        "player": side,
+                        "side": side,
+                        "actor": "ai",
+                        "route": "controller:submit_ai_move",
+                        "attempt": 1,
+                        "proposed": str(move_text)[:80],
+                        "error": validation.error,
+                        "error_kind": validation.error_kind,
+                        "timestamp": self._iso_now(),
+                    },
+                    broadcast=False,
+                )
+                raise GameError(validation.error or "Illegal move", code="illegal_move", status=400)
+            # An externally submitted proposal supersedes any in-flight local
+            # inference for this turn so two moves can never be committed.
+            active = self.active_request
+            if active is not None:
+                self._cancel_reason = "external_move"
+                if active.task is not None and not active.task.done():
+                    active.task.cancel()
+                self._finalize_activity_locked(
+                    active,
+                    "cancelled",
+                    cancel_reason="external_move",
+                    message="Move submitted through the authoritative move endpoint.",
+                )
+                self.active_request = None
+            task = self.ai_task
+            if task is not None and not task.done() and task is not asyncio.current_task():
+                task.cancel()
+            self.ai_task = None
+            clean = clean_comment(comment) if isinstance(comment, str) else ""
+            raw = json.dumps({"move": norm, "comment": clean}, ensure_ascii=False)
+            record = self._commit_move_locked(
+                validation.move,
+                actor="ai",
+                comment=clean,
+                turn_id=self.turn_id,
+                warnings=list(self.last_warnings),
+                raw_response=raw,
+                request_id=request_id,
+                state_version=state_version,
             )
             return record.to_dict()
 
@@ -623,6 +1436,8 @@ class GameController:
                 )
             except SecurityError as exc:
                 raise GameError(str(exc), code=exc.code, status=403)
+            if not self.options.get("undo", True):
+                raise GameError("Human undo is disabled in the current options.", code="undo_disabled", status=403)
             if self.mode != "human_vs_ai" or self.human_side is None:
                 raise GameError("Undo is only available in Human vs AI games.", code="undo_unavailable", status=403)
             if self.state not in ("running", "paused", "finished"):
@@ -649,9 +1464,24 @@ class GameController:
             self.last_warnings = []
             self._stall_warned = False
 
-            # Restore genuine previous position by replaying accepted moves.
-            self.engine.rebuild_from_records(new_history)
+            # Restore genuine previous position by replaying accepted moves and
+            # any earlier timeout-skip events; remove the undone human move and
+            # everything that happened after it.
+            cut_ply = last_human_idx + 1
+            cut_at = len(self.position_log)
+            for idx, item in enumerate(self.position_log):
+                if item.get("kind") == "move" and int(item.get("ply") or 0) >= cut_ply:
+                    cut_at = idx
+                    break
+            new_log = [
+                dict(item)
+                for item in self.position_log[:cut_at]
+                if not (item.get("kind") == "move" and int(item.get("ply") or 0) >= cut_ply)
+            ]
+            self.position_log = new_log
+            self.engine.rebuild_from_position_log(new_log)
             self.history = new_history
+            self._bump_state_version_locked()
             ledger = self.engine.capture_ledger(self.history)
             self.stats.white.captures = ledger["white_count"]
             self.stats.black.captures = ledger["black_count"]
@@ -662,8 +1492,10 @@ class GameController:
                 self.reviews = []
                 self.review_seq = 0
                 if self._current_summary_id:
-                    self.match_history = [m for m in self.match_history if m.get("id") != self._current_summary_id]
+                    old_summary_id = self._current_summary_id
+                    self.match_history = [m for m in self.match_history if m.get("id") != old_summary_id]
                     self.storage.save_match_history(self.match_history)
+                    self.storage.delete_match_record(old_summary_id)
                     self._current_summary_id = None
                 if self.clocks.paused:
                     self.clocks.resume(self._clock_fn())
@@ -676,6 +1508,8 @@ class GameController:
                 self.state = "running"
 
             self.active_side = human_side
+            # Undo is an application event too; keep pending notices capped.
+            self.pending_timeout_notices = {"white": [], "black": []}
             self.clocks.new_turn(self._clock_fn())
             self.undo_count += 1
             self.status_text = (
@@ -730,6 +1564,7 @@ class GameController:
 
     async def resume(self) -> dict[str, Any]:
         async with self._lock:
+            self._restored_guard()
             try:
                 authorize_control("resume", "human", human_side=self.human_side, human_vs_ai=self.mode == "human_vs_ai")
             except SecurityError as exc:
@@ -782,6 +1617,7 @@ class GameController:
     # ============================================================ retry AI
     async def retry_move(self) -> dict[str, Any]:
         async with self._lock:
+            self._restored_guard()
             try:
                 authorize_control("retry_move", "human", human_side=self.human_side, human_vs_ai=self.mode == "human_vs_ai")
             except SecurityError as exc:
@@ -889,23 +1725,39 @@ class GameController:
 
             # Merge over the current config so partial updates (e.g. only api_key or only model) work.
             provider_changed = bool(config.get("provider")) and config.get("provider") != cfg.provider
+            # A blank API key field means "keep the current key" (as the UI
+            # states) for the same provider.  When switching provider, a blank
+            # key must stay blank so the old provider's secret is never reused.
+            if "api_key" in config:
+                raw_key = config.get("api_key")
+                clean_key = raw_key.strip() if isinstance(raw_key, str) else ""
+                merged_api_key = clean_key if clean_key else ("" if provider_changed else cfg.api_key)
+            else:
+                merged_api_key = "" if provider_changed else cfg.api_key
             merged = {
                 "provider": config.get("provider", cfg.provider),
                 "base_url": config.get("base_url", cfg.base_url),
-                # Never leak the old provider's API key to a different provider.
-                "api_key": config.get("api_key", "" if provider_changed else cfg.api_key),
+                "api_key": merged_api_key,
                 "model": config.get("model", cfg.model),
                 "reasoning_effort": config.get("reasoning_effort", cfg.reasoning_effort),
                 "temperature": config.get("temperature", cfg.temperature),
                 "max_tokens": config.get("max_tokens", cfg.max_tokens),
                 "manual_reasoning_levels": config.get("manual_reasoning_levels", cfg.manual_reasoning_levels),
                 "manual_reasoning_parameter": config.get("manual_reasoning_parameter", cfg.manual_reasoning_parameter),
+                "stream": config.get("stream", cfg.stream),
+                "connect_timeout": config.get("connect_timeout", cfg.connect_timeout),
+                "header_timeout": config.get("header_timeout", cfg.header_timeout),
+                "first_token_timeout": config.get("first_token_timeout", cfg.first_token_timeout),
+                "idle_timeout": config.get("idle_timeout", cfg.idle_timeout),
             }
             # If provider changed and no explicit base_url was given, use the new provider's default.
             if "base_url" not in config and provider_changed:
                 merged["base_url"] = None
             try:
                 pconf = resolve_provider_config(merged)
+                gen_timeout = self._parse_optional_timeout(
+                    "generation_timeout", config.get("generation_timeout", cfg.generation_timeout)
+                )
             except ConfigError as exc:
                 raise GameError(str(exc), code="invalid_config", status=422)
             try:
@@ -957,6 +1809,12 @@ class GameController:
                 manual_reasoning_levels=pconf.manual_reasoning_levels,
                 manual_reasoning_parameter=pconf.manual_reasoning_parameter,
                 display_name=pconf.model,
+                stream=pconf.stream,
+                generation_timeout=gen_timeout,
+                connect_timeout=pconf.connect_timeout,
+                header_timeout=pconf.header_timeout,
+                first_token_timeout=pconf.first_token_timeout,
+                idle_timeout=pconf.idle_timeout,
             )
             old_provider = self.providers.get(side)
             self.configs[side] = new_cfg
@@ -1040,6 +1898,9 @@ class GameController:
             if choice == old:
                 return self.get_state()
             cfg.reasoning_effort = choice
+            provider_for_side = self.providers.get(side)
+            if provider_for_side is not None:
+                provider_for_side.set_reasoning_effort(choice)
             self.stats.for_side(side).reasoning_effort = choice
             desc = (
                 f"Reasoning effort change: {self._side_title(side)} switched from {old} to {choice} mid-match. "
@@ -1048,8 +1909,42 @@ class GameController:
             self.rule_changes.append(desc)
             if len(self.rule_changes) > 30:
                 self.rule_changes = self.rule_changes[-30:]
-            self._emit("reasoning_changed", {"side": side, "old": old, "new": choice, "message": desc}, persist=True)
+            timestamp = self._iso_now()
+            change_record = {
+                "event": "REASONING_CHANGE",
+                "side": side,
+                "old": old,
+                "new": choice,
+                "old_level": old,
+                "new_level": choice,
+                "match_id": self.match_id,
+                "reasoning_effort": choice,
+                "timestamp": timestamp,
+            }
+            self.reasoning_changes.append(change_record)
+            if len(self.reasoning_changes) > 100:
+                self.reasoning_changes = self.reasoning_changes[-100:]
+            reasoning_payload = {**change_record, "message": desc}
+            # Keep the legacy event name for existing clients/tests and emit
+            # the canonical REASONING_CHANGE audit event required by the spec.
+            self._emit("reasoning_changed", reasoning_payload, persist=False)
+            self._emit("REASONING_CHANGE", reasoning_payload, persist=False, broadcast=False)
+            # Notify both AIs in their next prompt.  Each AI is told its own new
+            # effective setting (honest, never claiming an unchanged side changed)
+            # plus the opponent-side change event.
+            other = other_color(side)
+            own_notice = f"Your reasoning effort is now `{choice}`."
+            other_notice = (
+                f"Opponent reasoning change: {self._side_title(side)}'s reasoning effort is now `{choice}`."
+            )
+            self.pending_reasoning_notices.setdefault(side, []).append(own_notice)
+            self.pending_reasoning_notices.setdefault(other, []).append(other_notice)
+            for s_key in ("white", "black"):
+                bucket = self.pending_reasoning_notices.get(s_key, [])
+                if len(bucket) > 4:
+                    self.pending_reasoning_notices[s_key] = bucket[-4:]
             self._persist_session_locked()
+            self._persist_state_locked()
             side_char = "white" if side == "white" else "black"
             if self.state == "running" and self.active_side == side_char:
                 if self.active_request is not None and self.active_request.task is not None and not self.active_request.task.done():
@@ -1063,6 +1958,8 @@ class GameController:
 
     # ============================================================ table talk
     def _record_chat_locked(self, side: str, text: str, *, actor: str = "ai") -> dict[str, Any] | None:
+        if actor == "ai" and not self.options.get("ai_commentary", True):
+            return None
         clean = clean_chat(text)
         if not clean:
             return None
@@ -1072,6 +1969,10 @@ class GameController:
         self.chat.append(msg)
         if len(self.chat) > 200:
             self.chat = self.chat[-200:]
+        if self.match_id and self.match_id != "none":
+            self.storage.save_comments(self.match_id, self.chat)
+            if self.state == "finished" and self._current_summary_id:
+                self.storage.update_match_record(self._current_summary_id, {"comments": [dict(m) for m in self.chat]})
         self._emit("chat", {"side": side, "author": author, "text": clean}, broadcast=True)
         return msg
 
@@ -1122,39 +2023,118 @@ class GameController:
 
         def side_info(side: str) -> dict[str, Any]:
             cfg = self.configs.get(side)
+            if cfg is None:
+                return {
+                    "kind": "unknown",
+                    "name": self._side_title(side),
+                    "display_name": self._side_title(side),
+                    "provider": "",
+                    "model": "",
+                    "reasoning_effort": "",
+                }
+            if cfg.kind == "human":
+                return {
+                    "kind": "human",
+                    "name": self._player_name(side),
+                    "display_name": self._player_name(side),
+                    "provider": "human",
+                    "model": "Human",
+                    "reasoning_effort": "human",
+                    "timeout_count": int(self.timeout_count.get(side, 0)),
+                }
             return {
-                "kind": cfg.kind if cfg else "unknown",
+                "kind": "ai",
                 "name": self._player_name(side),
-                "provider": cfg.provider if cfg and cfg.kind == "ai" else "",
-                "reasoning_effort": cfg.reasoning_effort if cfg and cfg.kind == "ai" else "",
+                "display_name": self._player_name(side),
+                "provider": cfg.provider,
+                "model": cfg.model,
+                "reasoning_effort": cfg.reasoning_effort,
+                "timeout_count": int(self.timeout_count.get(side, 0)),
             }
 
-        summary = {
-            "id": f"{self.match_id}-{int(time.time() * 1000)}",
-            "finished_at": time.time(),
-            "finished_at_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        moves_detail = [rec.to_dict() for rec in self.history]
+        initial_fen = moves_detail[0]["fen_before"] if moves_detail else self.engine.fen()
+        final_fen = self.engine.fen()
+        finished_at = time.time()
+        timeout_events = [
+            {
+                "ts": ev.get("ts"),
+                "data": dict(ev.get("data") or {}),
+            }
+            for ev in self.events
+            if ev.get("type") in ("MOVE_TIMEOUT", "timeout")
+        ]
+        provider_events = [
+            {
+                "ts": ev.get("ts"),
+                "type": ev.get("type"),
+                "side": (ev.get("data") or {}).get("side"),
+                "error": (ev.get("data") or {}).get("error"),
+                "attempt": (ev.get("data") or {}).get("attempt"),
+            }
+            for ev in self.events
+            if ev.get("type") in ("provider_error", "ai_error", "ai_retry_requested")
+        ]
+        chat_comments = [dict(m) for m in self.chat]
+        summary: dict[str, Any] = {
+            "id": f"{self.match_id}-{int(finished_at * 1000)}",
+            "match_id": self.match_id,
+            "finished_at": finished_at,
+            "finished_at_iso": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(finished_at)),
             "mode": self.mode,
             "white": side_info("white"),
             "black": side_info("black"),
             "result": {
                 "winner": self.result.get("winner"),
+                "winner_name": self.result.get("winner_name"),
                 "reason": self.result.get("reason"),
                 "text": self.result.get("result_text", ""),
+                "pgn_result": self.result.get("pgn_result"),
+                "is_draw": self.result.get("is_draw"),
             },
             "captured": {"white": cap["white_count"], "black": cap["black_count"]},
+            "timeout_count": dict(self.timeout_count),
+            "skipped_turns": sum(int(v) for v in self.timeout_count.values()),
+            "position_log": [dict(item) for item in self.position_log],
             "moves": [rec.san for rec in self.history],
+            "moves_detail": moves_detail,
+            "initial_fen": initial_fen,
+            "final_fen": final_fen,
+            "pgn": self.pgn_string(),
             "duration_s": self.result.get("duration_s"),
             "stats": {"white": self.stats.white.to_dict(), "black": self.stats.black.to_dict()},
-            "reviews": [],
+            "reviews": [dict(r) for r in self.reviews],
+            "comments": chat_comments,
+            "timeout_events": timeout_events,
+            "provider_events": provider_events,
+            "provider_reliability": {
+                side: {
+                    "provider_errors": int((self.stats.to_dict().get(side) or {}).get("provider_errors") or 0),
+                    "retries": int((self.stats.to_dict().get(side) or {}).get("retries") or 0),
+                    "timeouts": int((self.stats.to_dict().get(side) or {}).get("timeouts") or 0),
+                    "illegal_attempts": int((self.stats.to_dict().get(side) or {}).get("illegal_attempts") or 0),
+                    "parsing_failures": int((self.stats.to_dict().get(side) or {}).get("parsing_failures") or 0),
+                }
+                for side in ("white", "black")
+            },
+            "rule_changes": list(self.rule_changes),
+            "undo_count": self.undo_count,
         }
+        summary["key_mistakes"] = record_mistakes(summary)
+        summary["turning_points"] = record_turning_points(summary)
+        summary["key_moments"] = list(summary["turning_points"])
         self._current_summary_id = summary["id"]
         self.match_history.append(summary)
-        if len(self.match_history) > 200:
-            self.match_history = self.match_history[-200:]
+        # Keep complete history; do not silently drop older matches at 200.
         self.storage.save_match_history(self.match_history)
+        self.storage.save_match_record(summary)
+        self.storage.save_comments(self.match_id, chat_comments)
+        self.storage.save_match_reviews(self.match_id, self.reviews)
 
     def _schedule_reviews_locked(self) -> None:
         if self.state != "finished" or self.result is None:
+            return
+        if not self.options.get("post_game_reviews", True):
             return
         ai_sides = [s for s in ("white", "black") if s in self.configs and self.configs[s].kind == "ai"]
         if not ai_sides:
@@ -1196,6 +2176,13 @@ class GameController:
                         else:
                             opp_name = f"{opponent_cfg.model} ({PROVIDER_LABELS.get(opponent_cfg.provider, opponent_cfg.provider)})"
                     avg = f"{round(ps.avg_response_ms, 1)} ms" if ps.avg_response_ms is not None else "n/a"
+                    timeout_summary = [
+                        (
+                            f"Move {ev.get('move_number')}: {ev.get('player')} ran out of move time — "
+                            f"turn skipped (timeout #{ev.get('timeout_count_for_player')}); board unchanged."
+                        )
+                        for ev in self.timeout_events
+                    ]
                     context = {
                         "result_text": self.result.get("result_text", "") if self.result else "",
                         "side_name": side,
@@ -1204,15 +2191,16 @@ class GameController:
                         "fen": self.engine.fen(),
                         "move_history": [rec.san for rec in self.history],
                         "captured": cap,
-                        "stats_text": f"accepted moves: {ps.accepted_moves}, illegal attempts: {ps.illegal_attempts}, avg response: {avg}",
+                        "stats_text": f"accepted moves: {ps.accepted_moves}, illegal attempts: {ps.illegal_attempts}, avg response: {avg}, timeouts: {ps.timeouts}",
                         "chat": [{"side": m["side"], "text": m["text"]} for m in self.chat[-8:]],
                         "opponent_review": opponent_review,
+                        "timeout_notices": timeout_summary,
                     }
                     req = GenerationRequest(
                         request_id=f"review-{side}-{self.review_seq + 1}",
                         model=cfg.model,
-                        system_prompt=build_review_system_prompt(side),
-                        user_prompt=build_review_prompt(context),
+                        system_prompt=self._scrub_prompt_locked(build_review_system_prompt(side)),
+                        user_prompt=self._scrub_prompt_locked(build_review_prompt(context)),
                         reasoning_effort=cfg.reasoning_effort,
                         temperature=cfg.temperature,
                         max_tokens=cfg.max_tokens,
@@ -1256,17 +2244,24 @@ class GameController:
                         persist=True,
                     )
                     if self._current_summary_id:
+                        review_entry = {
+                            "side": side,
+                            "model": cfg.model,
+                            "provider": cfg.provider,
+                            "text": text or (f"Review unavailable: {error}" if error else ""),
+                            "error": error,
+                            "ts": rec["ts"],
+                        }
                         for item in reversed(self.match_history):
                             if item.get("id") == self._current_summary_id:
-                                item.setdefault("reviews", []).append(
-                                    {
-                                        "side": side,
-                                        "model": cfg.model,
-                                        "text": text or (f"Review unavailable: {error}" if error else ""),
-                                    }
-                                )
+                                item.setdefault("reviews", []).append(review_entry)
                                 break
                         self.storage.save_match_history(self.match_history)
+                        self.storage.save_match_reviews(match_id, self.reviews)
+                        self.storage.update_match_record(
+                            self._current_summary_id,
+                            {"reviews": [dict(r) for r in self.reviews]},
+                        )
         except asyncio.CancelledError:
             return
 
@@ -1309,21 +2304,30 @@ class GameController:
             warnings = self.clocks.poll(side, t)
             if warnings:
                 msgs: list[str] = []
+                warnings_enabled = bool(self.options.get("time_warnings", True))
                 for w in warnings:
-                    self.last_warnings.append(w.message)
                     msgs.append(w.message)
                     self._emit(
                         "time_warning",
                         {**w.to_dict(), "active_side": side},
                         broadcast=True,
                     )
+                    if warnings_enabled:
+                        self.last_warnings.append(w.message)
                 if len(self.last_warnings) > 12:
                     self.last_warnings = self.last_warnings[-12:]
-                if self._is_ai(side) and self.active_request is not None:
+                if warnings_enabled and self._is_ai(side) and self.active_request is not None:
                     req = self.active_request
                     if req.task is not None and not req.task.done():
                         self._cancel_reason = "warning"
                         self._resubmit_notice = " ".join(msgs)
+                        self._finalize_activity_locked(
+                            req,
+                            "cancelled",
+                            cancel_reason="warning",
+                            resubmitted=True,
+                            message="Time warning: resubmitting with updated warning context.",
+                        )
                         req.task.cancel()
             # 2. Deadline expiry.
             if self.clocks.is_total_expired(t):
@@ -1377,28 +2381,166 @@ class GameController:
                     }
                 )
 
-    def _handle_move_timeout_locked(self, side: str, now: float | None = None) -> None:
-        if self.state == "finished":
+    def _handle_move_timeout_locked(
+        self,
+        side: str,
+        now: float | None = None,
+        *,
+        forced_reason: str | None = None,
+    ) -> None:
+        """Move-time expiry = SKIP THE CURRENT TURN, never a match loss.
+
+        Separate from ``_handle_total_timeout_locked`` (match termination in
+        modes 3/4).  The single authoritative transition: cancel inference,
+        mark request timed out, increment timeout_count, flip active side via
+        the trusted engine (board/castling/captures/history unchanged, en
+        passant cleared), start a fresh full move timer for the next side, and
+        leave the overall match clock untouched.
+        """
+        if self.state != "running" or self.halted:
             return
+        t = self._clock_fn() if now is None else float(now)
+        # Overall match timeout always takes precedence and is never reset by
+        # a skipped turn (modes 3/4).
+        if self.clocks.is_total_expired(t):
+            self._handle_total_timeout_locked(t)
+            return
+        if self.clocks.move_limit is None:
+            if forced_reason is None:
+                return
+        elif forced_reason is None and not self.clocks.is_move_expired(t):
+            return
+        elapsed = max(0.0, float(self.clocks.elapsed_move(t)))
+        move_limit = float(self.clocks.move_limit) if self.clocks.move_limit is not None else None
+        move_no = int(self.engine.fullmove_number())
+        timeout_no = int(self.timeout_count.get(side, 0)) + 1
+        self.timeout_count[side] = timeout_no
         self.stats.for_side(side).record_timeout()
-        self._emit(
-            "timeout",
-            {
-                "channel": "move",
-                "side": side,
-                "remaining": 0.0,
-                "message": f"{self._side_title(side)} ran out of move time.",
-            },
-            broadcast=False,
-        )
-        self._finish_locked(
-            other_color(side),
-            "timeout_move",
-            f"{self._side_title(side)} ran out of move time ({format_duration(self.clocks.move_limit)} limit).",
+
+        # ---- cancel in-flight inference safely, close stream, reject output ----
+        active = self.active_request
+        self._cancel_reason = "timeout"
+        if active is not None and active.task is not None and not active.task.done():
+            active.cancel_requested = "timeout"
+            active.task.cancel()
+        if active is not None:
+            self._finalize_activity_locked(
+                active,
+                "timed_out",
+                cancel_reason="timeout",
+                resubmitted=False,
+                message="Move time expired — request timed out and its turn was skipped.",
+            )
+        self.active_request = None
+        ai_task = self.ai_task
+        if ai_task is not None and not ai_task.done() and ai_task is not asyncio.current_task():
+            ai_task.cancel()
+        self.ai_task = None
+
+        # ---- trusted engine transition: skip turn without a chess move ----
+        self.engine.skip_turn(side)
+        next_side = other_color(side)
+        self.active_side = next_side
+        self.turn_counter += 1
+        self.turn_id = f"t{self.turn_counter}"
+        self._bump_state_version_locked()
+        self.position_log.append({"kind": "skip", "side": side, "turn_id": self.turn_id})
+        self.last_warnings = []
+        self._stall_warned = False
+        self.error_state = None
+        # Fresh FULL move timer for the next side; total clock keeps running.
+        self.clocks.new_turn(t)
+        title = self._side_title(side)
+        next_title = self._side_title(next_side)
+        # Timeout notices use explicit seconds (e.g. "60s") exactly as in the
+        # specification, rather than the compact "1m" clock display format.
+        if move_limit is None:
+            dur = "unlimited"
+        elif abs(move_limit - round(move_limit)) < 0.05:
+            dur = f"{int(round(move_limit))}s"
+        else:
+            dur = f"{move_limit:.1f}s"
+        self.status_text = (
+            f"{title} ran out of move time — turn skipped. "
+            f"{next_title} to move with a fresh {dur} move timer."
         )
 
+        # Prompt notices injected into both AIs' next context and the timed-out
+        # player's next prompt (exact wording from the spec).
+        general_notice = (
+            f"NOTICE: {title} ran out of move time on move {move_no}. {title}'s turn was skipped.\n"
+            f"The board is unchanged. It is now {next_title}'s turn with a fresh {dur} move timer.\n"
+            f"{title} will receive a fresh {dur} move timer on their next turn."
+        )
+        personal_notice = (
+            "NOTICE: You ran out of move time on your last turn. Your turn was skipped.\n"
+            f"You now have a fresh {dur} move timer. Please provide a legal move in UCI format."
+        )
+        for s in ("white", "black"):
+            bucket = self.pending_timeout_notices.setdefault(s, [])
+            bucket.append(general_notice)
+            if len(bucket) > 4:
+                del bucket[:-4]
+        bucket = self.pending_timeout_notices.setdefault(side, [])
+        bucket.append(personal_notice)
+        if len(bucket) > 4:
+            del bucket[:-4]
+
+        timestamp = self._iso_now()
+        payload: dict[str, Any] = {
+            "event": "MOVE_TIMEOUT",
+            "type": "MOVE_TIMEOUT",
+            "channel": "move",
+            "player": side,
+            "side": side,
+            "move_number": move_no,
+            "move_time_limit_seconds": move_limit,
+            "elapsed_seconds": round(elapsed, 3),
+            "timeout_count_for_player": timeout_no,
+            "action_taken": "TURN_SKIPPED",
+            "next_player": next_side,
+            "next_player_fresh_move_time_seconds": move_limit,
+            "timestamp": timestamp,
+            "message": f"{title} ran out of move time — turn skipped.",
+            "human_message": "You ran out of time — your turn was skipped.",
+            "turn_id": self.turn_id,
+            "state_version": self.state_version,
+            "fen": self.engine.fen(),
+        }
+        if forced_reason is not None:
+            payload["reason"] = forced_reason
+        self.timeout_events.append(dict(payload))
+        if len(self.timeout_events) > 500:
+            del self.timeout_events[:-500]
+        # Keep a legacy "timeout" audit event shape for memory/mistake tooling,
+        # plus the distinct trusted skip events.
+        self._emit(
+            "timeout",
+            {"channel": "move", "side": side, "remaining": 0.0, "message": payload["message"]},
+            broadcast=False,
+        )
+        self._emit("MOVE_TIMEOUT", payload, broadcast=True)
+        self._emit(
+            "MOVE_TIMEOUT_SKIP",
+            {**payload, "event": "MOVE_TIMEOUT_SKIP", "type": "MOVE_TIMEOUT_SKIP"},
+            broadcast=False,
+        )
+
+        # Re-evaluate terminal conditions on the resulting position.  A skip
+        # itself never fabricates a checkmate or winner, but any genuinely
+        # terminal position (e.g. repetition) is handled by normal chess rules.
+        outcome = self.engine.outcome()
+        if outcome.over:
+            self._finish_locked(outcome.winner, outcome.reason or "game_over", outcome.detail)
+            return
+        if not self._verify_integrity_locked():
+            return
+        self._persist_state_locked()
+        if self._is_ai(next_side):
+            self._schedule_ai_turn()
+
     def _handle_total_timeout_locked(self, now: float | None = None) -> None:
-        if self.state == "finished":
+        if self.state == "finished" or self.halted:
             return
         ledger = self.engine.capture_ledger(self.history)
         w, b = ledger["white_count"], ledger["black_count"]
@@ -1439,8 +2581,6 @@ class GameController:
         name = self._player_name(winner)
         if reason == "checkmate":
             return f"{self._side_title(winner)} ({name}) wins by checkmate."
-        if reason == "timeout_move":
-            return f"{self._side_title(winner)} ({name}) wins — opponent ran out of move time."
         if reason == "timeout_total_capture":
             return detail
         if reason == "resign":
@@ -1468,6 +2608,7 @@ class GameController:
             "result_text": result_text,
             "pgn_result": pgn_result,
             "captured": ledger,
+            "timeouts": dict(self.timeout_count),
             "duration_s": self.stats.duration_s,
             "mode": self.mode,
             "finished_at": ended,
@@ -1495,12 +2636,115 @@ class GameController:
         warnings: list[str] | None = None,
         prompt_tokens: int | None = None,
         completion_tokens: int | None = None,
+        raw_response: str = "",
+        request_id: str | None = None,
+        state_version: int | None = None,
     ) -> MoveRecord:
+        """Atomically validate, apply, audit and broadcast one chess move.
+
+        Anti-cheat / race invariants enforced here under the controller lock:
+        - authoritative turn ownership & engine side-to-move agree
+        - request state-version & turn-id still current (stale responses lose)
+        - monotonic deadline check (move vs total timeout) resolves the
+          move-vs-timeout race atomically -- only one can win
+        - AI moves must match strict UCI regex and be in legal_moves
+        - board.push happens only inside ChessEngine.apply_move
+        - FEN is recomputed from history+skips and compared immediately
+        - immutable hash-chained audit entry is appended
+        """
+        if self.halted:
+            raise GameError(
+                "Game halted after CRITICAL TAMPER_DETECTED.", code="tamper_halted", status=409
+            )
+        if self.state != "running":
+            raise GameError("Game is not running.", code="invalid_state", status=409)
         side = self.active_side
+        if turn_id is not None and turn_id != self.turn_id:
+            self._emit(
+                "CHEAT_ATTEMPT",
+                {
+                    "event": "CHEAT_ATTEMPT",
+                    "actor": actor,
+                    "route": "controller:commit_move",
+                    "reason": "stale turn_id",
+                    "turn_id": turn_id,
+                    "current_turn_id": self.turn_id,
+                    "timestamp": self._iso_now(),
+                },
+                broadcast=False,
+            )
+            raise GameError("Stale turn: the game has moved on.", code="stale_turn", status=409)
+        if state_version is not None and state_version != self.state_version:
+            self._emit(
+                "CHEAT_ATTEMPT",
+                {
+                    "event": "CHEAT_ATTEMPT",
+                    "actor": actor,
+                    "route": "controller:commit_move",
+                    "reason": "stale state_version",
+                    "state_version": state_version,
+                    "current_state_version": self.state_version,
+                    "timestamp": self._iso_now(),
+                },
+                broadcast=False,
+            )
+            raise GameError("Stale state version.", code="stale_state", status=409)
+        if request_id is not None and self.active_request is not None and self.active_request.request_id != request_id:
+            self._emit(
+                "STALE_REQUEST_REJECTED",
+                {
+                    "event": "STALE_REQUEST_REJECTED",
+                    "side": side,
+                    "request_id": request_id,
+                    "active_request_id": self.active_request.request_id,
+                    "timestamp": self._iso_now(),
+                },
+                broadcast=False,
+            )
+            raise GameError("Stale request id.", code="stale_request", status=409)
         if self.engine.turn() != side:
             raise GameError("Internal turn mismatch.", code="internal_error", status=500)
-        if move not in self.engine.board.legal_moves:
-            raise GameError(f"Illegal move {move.uci()}", code="illegal_move", status=400)
+
+        # ---- atomic acceptance-vs-timeout resolution (monotonic clock) ----
+        now = self._clock_fn()
+        if self.clocks.is_total_expired(now):
+            self._handle_total_timeout_locked(now)
+            raise GameError("Total match time expired.", code="timeout_total", status=409)
+        if self.clocks.is_move_expired(now):
+            self._handle_move_timeout_locked(side, now)
+            raise GameError("Move time expired — turn skipped.", code="timeout_skipped", status=409)
+
+        uci = move.uci() if isinstance(move, chess.Move) else ""
+        if actor == "ai" and not is_strict_uci(uci):
+            self._emit(
+                "ILLEGAL_MOVE",
+                {
+                    "event": "ILLEGAL_MOVE",
+                    "player": side,
+                    "actor": actor,
+                    "attempt": 1,
+                    "proposed": uci[:80],
+                    "error": "move does not match strict UCI format",
+                    "timestamp": self._iso_now(),
+                },
+                broadcast=False,
+            )
+            raise GameError(f"Illegal move {uci}", code="illegal_move", status=400)
+        if not isinstance(move, chess.Move) or move not in self.engine.board.legal_moves:
+            self._emit(
+                "ILLEGAL_MOVE",
+                {
+                    "event": "ILLEGAL_MOVE",
+                    "player": side,
+                    "actor": actor,
+                    "attempt": 1,
+                    "proposed": uci[:80],
+                    "error": "not a legal move in the current position",
+                    "timestamp": self._iso_now(),
+                },
+                broadcast=False,
+            )
+            raise GameError(f"Illegal move {uci}", code="illegal_move", status=400)
         record = self.engine.apply_move(
             move,
             actor=actor,
@@ -1513,11 +2757,41 @@ class GameController:
             ply=len(self.history) + 1,
         )
         self.history.append(record)
+        self.position_log.append(
+            {
+                "kind": "move",
+                "uci": record.uci,
+                "color": record.color,
+                "ply": record.ply,
+                "turn_id": turn_id,
+                "actor": actor,
+            }
+        )
+        self._bump_state_version_locked()
         stats = self.stats.for_side(side)
         if actor == "ai":
             stats.record_success(latency_ms or 0.0, prompt_tokens, completion_tokens)
         if record.captured:
             stats.captures += 1
+        # A player who moved has consumed their timeout notices for this turn.
+        if side in self.pending_timeout_notices:
+            self.pending_timeout_notices[side] = []
+
+        # ---- state-integrity verification + immutable move audit ----
+        if not self._verify_integrity_locked():
+            raise GameError(
+                "CRITICAL TAMPER_DETECTED: board does not match replayed history.",
+                code="tamper_detected",
+                status=500,
+            )
+        self._append_move_audit_locked(record, side=side, raw_response=raw_response)
+        if self.halted:
+            raise GameError(
+                "CRITICAL TAMPER_DETECTED: move audit chain invalid.",
+                code="tamper_detected",
+                status=500,
+            )
+
         outcome = self.engine.outcome()
         if outcome.over:
             self._emit(
@@ -1532,6 +2806,7 @@ class GameController:
         self.turn_counter += 1
         self.turn_id = f"t{self.turn_counter}"
         self.active_side = other_color(side)
+        self._bump_state_version_locked()
         self.last_warnings = []
         self.clocks.new_turn(self._clock_fn())
         self._stall_warned = False
@@ -1553,6 +2828,7 @@ class GameController:
                 "turn_id": turn_id,
                 "next_side": nxt,
                 "next_turn_id": self.turn_id,
+                "state_version": self.state_version,
             },
             persist=True,
         )
@@ -1586,6 +2862,14 @@ class GameController:
             try:
                 async with self._lock:
                     if self.state == "running" and self.turn_id == turn_id and self.active_side == side:
+                        active = self.active_request
+                        if active is not None and active.turn_id == turn_id:
+                            self._finalize_activity_locked(
+                                active,
+                                "error",
+                                error={"category": "controller", "message": str(exc)[:300]},
+                                message=f"Unexpected controller error: {exc}",
+                            )
                         self._enter_ai_error_locked(side, turn_id, f"Unexpected controller error: {exc}")
             except Exception:  # noqa: BLE001
                 pass
@@ -1618,6 +2902,32 @@ class GameController:
         resubmitted_for: str | None,
     ) -> dict[str, Any]:
         now = self._clock_fn()
+        previous: list[str] = []
+        if self.options.get("previous_match_memory", True) and self.match_history:
+            cfg = self.configs.get(side)
+            other = "black" if side == "white" else "white"
+            opponent_cfg = self.configs.get(other)
+            my_identity = current_identity(side, cfg) if cfg is not None else None
+            opp_identity = current_identity(other, opponent_cfg) if opponent_cfg is not None else None
+            opening = [rec.san for rec in self.history[:8]]
+            previous = build_memory_context(
+                self.match_history,
+                side,
+                my_identity=my_identity,
+                opponent_identity=opp_identity,
+                scope=str(self.options.get("memory_scope", "shared")),
+                budget_chars=int(self.options.get("memory_budget_chars", DEFAULT_CONTEXT_CHARS)),
+                opening_moves=opening,
+            )
+        cfg_side = self.configs.get(side)
+        reasoning_effort = cfg_side.reasoning_effort if cfg_side is not None else "auto"
+        timeout_notices = list(self.pending_timeout_notices.get(side, []))
+        if timeout_notices:
+            # Delivered once in the next context for this player.
+            self.pending_timeout_notices[side] = []
+        reasoning_notices = list(self.pending_reasoning_notices.get(side, []))
+        if reasoning_notices:
+            self.pending_reasoning_notices[side] = []
         return {
             "side": side,
             "fen": self.engine.fen(),
@@ -1625,13 +2935,17 @@ class GameController:
             "move_history": [rec.san for rec in self.history],
             "captured": self.engine.capture_ledger(self.history),
             "chat": [{"side": m["side"], "text": m["text"]} for m in self.chat[-8:]],
-            "previous_matches": format_previous_matches(self.match_history, side),
+            "commentary_enabled": bool(self.options.get("ai_commentary", True)),
+            "previous_matches": previous,
             "status_text": self.status_text,
             "fullmove_number": self.engine.fullmove_number(),
             "in_check": self.engine.in_check(),
             "clock": self.clocks.snapshot(now),
-            "warnings": list(self.last_warnings),
+            "warnings": list(self.last_warnings) if self.options.get("time_warnings", True) else [],
             "rule_changes": list(self.rule_changes[-8:]),
+            "timeout_notices": timeout_notices,
+            "reasoning_effort": reasoning_effort,
+            "reasoning_notices": reasoning_notices,
             "attempt": attempt,
             "previous_error": previous_error,
             "previous_move": previous_move,
@@ -1665,12 +2979,33 @@ class GameController:
                     previous_move=previous_move,
                     resubmitted_for=resubmit_notice,
                 )
-                system_prompt = build_system_prompt(side)
-                user_prompt = build_turn_prompt(context)
+                system_prompt = self._scrub_prompt_locked(
+                    build_system_prompt(
+                        side,
+                        commentary_enabled=bool(self.options.get("ai_commentary", True)),
+                        reviews_enabled=bool(self.options.get("post_game_reviews", True)),
+                        memory_enabled=bool(self.options.get("previous_match_memory", True)),
+                    )
+                )
+                user_prompt = self._scrub_prompt_locked(build_turn_prompt(context))
                 now = self._clock_fn()
                 budget = self._remaining_budget(now)
-                if budget is not None and budget <= 0:
-                    return  # ticker will apply the timeout result
+                if self.clocks.is_total_expired(now):
+                    self._handle_total_timeout_locked(now)
+                    return
+                if self.clocks.is_move_expired(now) or (budget is not None and budget <= 0):
+                    self._handle_move_timeout_locked(side, now)
+                    return
+                request_state_version = self.state_version
+                effective_timeout: float | None = None
+                candidates = [v for v in (budget, cfg.generation_timeout) if v is not None]
+                if candidates:
+                    effective_timeout = max(0.05, min(candidates))
+                request_id_for_cb = request_id
+
+                def on_stream(kind: str, text: str, meta: dict[str, Any]) -> None:
+                    self._on_provider_stream(request_id_for_cb, side, kind, text, meta)
+
                 req = GenerationRequest(
                     request_id=request_id,
                     model=cfg.model,
@@ -1679,7 +3014,9 @@ class GameController:
                     reasoning_effort=cfg.reasoning_effort,
                     temperature=cfg.temperature,
                     max_tokens=cfg.max_tokens,
-                    timeout=max(0.05, budget) if budget is not None else None,
+                    timeout=effective_timeout,
+                    on_stream=on_stream,
+                    stream=cfg.stream,
                 )
                 attempt_task = asyncio.create_task(provider.generate(req))
                 self.active_request = ActiveRequest(
@@ -1692,6 +3029,12 @@ class GameController:
                     provider=cfg.provider,
                     model=cfg.model,
                     reasoning_effort=cfg.reasoning_effort,
+                    started_wall=time.time(),
+                    stage="request_sent",
+                    streaming=bool(cfg.stream),
+                    updated_at=time.time(),
+                    state_version=request_state_version,
+                    turn_token=self.turn_counter,
                 )
                 self._cancel_reason = None
                 self._resubmit_notice = None
@@ -1708,9 +3051,12 @@ class GameController:
                         "model": cfg.model,
                         "provider": cfg.provider,
                         "reasoning_effort": cfg.reasoning_effort,
+                        "stage": "request_sent",
+                        "streaming": bool(cfg.stream),
                     },
                     broadcast=True,
                 )
+                self._publish_activity_locked(self.active_request, stage="request_sent")
 
             # ---- wait for the generation outside the lock ----
             result: GenerationResult | None = None
@@ -1719,7 +3065,8 @@ class GameController:
             except asyncio.CancelledError:
                 resubmit = False
                 async with self._lock:
-                    if self.active_request is not None and self.active_request.request_id == request_id:
+                    active = self.active_request
+                    if active is not None and active.request_id == request_id:
                         self.active_request = None
                     reason = self._cancel_reason
                     if (
@@ -1741,12 +3088,24 @@ class GameController:
                         self.stats.for_side(side).record_retry()
                         self._cancel_reason = None
                         self._resubmit_notice = None
+                    self._finalize_activity_locked(
+                        active if active and active.request_id == request_id else None,
+                        "cancelled",
+                        cancel_reason=reason,
+                        resubmitted=resubmit,
+                        message=(
+                            "Request cancelled and resubmitted: " + str(resubmit_notice)
+                            if resubmit
+                            else f"Request cancelled ({reason or 'cancelled'})."
+                        ),
+                    )
                 if resubmit:
                     continue
                 return
             except ProviderError as exc:
                 async with self._lock:
-                    if self.active_request is not None and self.active_request.request_id == request_id:
+                    active = self.active_request
+                    if active is not None and active.request_id == request_id:
                         self.active_request = None
                     if self.state != "running" or self.turn_id != turn_id or self.active_side != side:
                         return
@@ -1771,7 +3130,11 @@ class GameController:
                             "attempt": attempt,
                             "model": cfg.model,
                             "provider": cfg.provider,
+                            "reasoning_effort": cfg.reasoning_effort,
                             "error": exc.to_dict(),
+                            "exposed_reasoning": (
+                                active.reasoning_preview[:8000] if active and active.request_id == request_id else ""
+                            ),
                         },
                     )
                     provider_failures += 1
@@ -1783,6 +3146,13 @@ class GameController:
                         exc.retryable
                         and provider_failures <= self.max_provider_retries
                         and (budget_now is None or budget_now > 0.05)
+                    )
+                    self._finalize_activity_locked(
+                        active if active and active.request_id == request_id else None,
+                        "error",
+                        error=exc.to_dict(),
+                        will_retry=bool(can_retry),
+                        message=f"Provider error: {exc.message}",
                     )
                     if not can_retry:
                         if budget_now is not None and budget_now <= 0.05:
@@ -1804,7 +3174,8 @@ class GameController:
                 continue
             except Exception as exc:  # noqa: BLE001 - unexpected adapter bug
                 async with self._lock:
-                    if self.active_request is not None and self.active_request.request_id == request_id:
+                    active = self.active_request
+                    if active is not None and active.request_id == request_id:
                         self.active_request = None
                     if self.state != "running" or self.turn_id != turn_id or self.active_side != side:
                         return
@@ -1819,23 +3190,59 @@ class GameController:
                             "error": {"category": "unexpected", "message": str(exc)[:300], "retryable": False},
                         },
                     )
+                    self._finalize_activity_locked(
+                        active if active and active.request_id == request_id else None,
+                        "error",
+                        error={"category": "unexpected", "message": str(exc)[:300], "retryable": False},
+                        will_retry=False,
+                        message=f"Unexpected adapter error: {exc}",
+                    )
                     self._enter_ai_error_locked(side, turn_id, f"Unexpected adapter error: {exc}")
                     return
 
             # ---- process a completed generation ----
             async with self._lock:
-                if self.active_request is not None and self.active_request.request_id == request_id:
-                    self.active_request = None
-                if self.state != "running" or self.turn_id != turn_id or self.active_side != side:
-                    # Stale response from a cancelled/superseded request: ignore it.
+                active = self.active_request
+                stale_reason: str | None = None
+                if active is None or active.request_id != request_id:
+                    stale_reason = "request is no longer active"
+                elif self.state != "running" or self.turn_id != turn_id or self.active_side != side:
+                    stale_reason = "turn/state changed"
+                elif active.state_version != self.state_version:
+                    stale_reason = "state version changed"
+                elif active.side != side or active.turn_token != self.turn_counter:
+                    stale_reason = "request ownership changed"
+                now_accept = self._clock_fn()
+                if stale_reason is None:
+                    if self.clocks.is_total_expired(now_accept):
+                        self._handle_total_timeout_locked(now_accept)
+                        return
+                    if self.clocks.is_move_expired(now_accept):
+                        self._handle_move_timeout_locked(side, now_accept)
+                        return
+                if stale_reason is not None:
+                    # Stale/delayed response from a cancelled/superseded request:
+                    # it may never mutate the board or clocks.
+                    if active is not None and active.request_id == request_id:
+                        self._finalize_activity_locked(active, "cancelled", message="Stale response ignored.")
+                        if self.active_request is active:
+                            self.active_request = None
                     self._emit(
                         "stale_response_ignored",
-                        {"side": side, "request_id": request_id, "turn_id": turn_id},
+                        {
+                            "side": side,
+                            "request_id": request_id,
+                            "turn_id": turn_id,
+                            "reason": stale_reason,
+                        },
                         broadcast=False,
                     )
                     return
                 stats = self.stats.for_side(side)
                 parsed = parse_model_move(result.text, self.engine.board)
+                streamed_reasoning = getattr(result, "reasoning_text", "") or ""
+                if not streamed_reasoning and active is not None and active.request_id == request_id:
+                    streamed_reasoning = active.reasoning_preview
                 self.storage.log_model_call(
                     request_id,
                     side,
@@ -1851,9 +3258,49 @@ class GameController:
                         "prompt_tokens": result.prompt_tokens,
                         "completion_tokens": result.completion_tokens,
                         "raw_text": result.text[:4000],
+                        "streamed": bool(getattr(result, "streamed", False)),
+                        "exposed_reasoning": streamed_reasoning[:8000],
                         "parsed": parsed.to_dict(),
                     },
                 )
+                final_activity = (
+                    self._activity_payload_locked(active, stage="completed")
+                    if active is not None and active.request_id == request_id
+                    else {}
+                )
+                final_activity.update(
+                    {
+                        "request_id": request_id,
+                        "side": side,
+                        "turn_id": turn_id,
+                        "attempt": attempt,
+                        "model": cfg.model,
+                        "provider": cfg.provider,
+                        "stage": "completed" if parsed.ok else "response_rejected",
+                        "done": True,
+                        "content_preview": result.text[-4000:],
+                        "reasoning_text": streamed_reasoning[-8000:],
+                        "reasoning_exposed": bool(streamed_reasoning),
+                        "reasoning_available": bool(streamed_reasoning),
+                        "ttft_ms": result.ttft_ms if result.ttft_ms is not None else final_activity.get("ttft_ms"),
+                        "latency_ms": result.latency_ms,
+                        "prompt_tokens": result.prompt_tokens,
+                        "completion_tokens": result.completion_tokens,
+                        "finish_reason": result.finish_reason,
+                        "streamed": bool(getattr(result, "streamed", False)),
+                        "parse_ok": parsed.ok,
+                        "proposed_move": parsed.move_uci if parsed.ok else None,
+                        "error": None if parsed.ok else parsed.error,
+                        "updated_at": time.time(),
+                    }
+                )
+                self.last_activity = dict(final_activity)
+                if self.options.get("activity_panel", True):
+                    try:
+                        self._broadcast({"type": "activity", "activity": final_activity, "match_id": self.match_id})
+                    except Exception:  # noqa: BLE001
+                        pass
+                self._emit("ai_activity", final_activity, persist=False, broadcast=False)
                 if not parsed.ok:
                     stats.record_invalid(parsed.error_kind or "parse")
                     if result.prompt_tokens:
@@ -1861,6 +3308,8 @@ class GameController:
                     if result.completion_tokens:
                         stats.completion_tokens += result.completion_tokens
                     invalid_failures += 1
+                    if self.active_request is active:
+                        self.active_request = None
                     self._emit(
                         "move_rejected",
                         {
@@ -1880,6 +3329,24 @@ class GameController:
                         },
                         broadcast=True,
                     )
+                    self._emit(
+                        "ILLEGAL_MOVE",
+                        {
+                            "event": "ILLEGAL_MOVE",
+                            "player": side,
+                            "side": side,
+                            "actor": "ai",
+                            "turn_id": turn_id,
+                            "request_id": request_id,
+                            "attempt": attempt,
+                            "proposed": parsed.move_uci or parsed.raw_excerpt[:80],
+                            "error": parsed.error,
+                            "error_kind": parsed.error_kind,
+                            "raw_response": result.text[:2000],
+                            "timestamp": self._iso_now(),
+                        },
+                        broadcast=False,
+                    )
                     previous_error = parsed.error or "invalid response"
                     previous_move = parsed.raw_excerpt[:200]
                     resubmit_notice = None
@@ -1887,6 +3354,13 @@ class GameController:
                     if budget_now is not None and budget_now <= 0.05:
                         return
                     if invalid_failures >= self.max_invalid_retries:
+                        if self.clocks.move_limit is not None:
+                            # Limited move-time games: retry failure converges on
+                            # the same turn-skip outcome as a timer expiry.
+                            self._handle_move_timeout_locked(
+                                side, forced_reason="illegal_move_retries_exhausted"
+                            )
+                            return
                         self._enter_ai_error_locked(
                             side,
                             turn_id,
@@ -1902,17 +3376,24 @@ class GameController:
                     effective_effort = cfg.reasoning_effort
                     if effective_effort == "auto" and caps is not None and caps.supported:
                         effective_effort = caps.default or "auto"
-                    self._commit_move_locked(
-                        move,
-                        actor="ai",
-                        comment=parsed.comment,
-                        latency_ms=result.latency_ms,
-                        reasoning_effort=effective_effort,
-                        turn_id=turn_id,
-                        warnings=list(self.last_warnings),
-                        prompt_tokens=result.prompt_tokens,
-                        completion_tokens=result.completion_tokens,
-                    )
+                    try:
+                        self._commit_move_locked(
+                            move,
+                            actor="ai",
+                            comment=parsed.comment,
+                            latency_ms=result.latency_ms,
+                            reasoning_effort=effective_effort,
+                            turn_id=turn_id,
+                            warnings=list(self.last_warnings),
+                            prompt_tokens=result.prompt_tokens,
+                            completion_tokens=result.completion_tokens,
+                            raw_response=result.text,
+                            request_id=request_id,
+                            state_version=request_state_version,
+                        )
+                    finally:
+                        if self.active_request is active:
+                            self.active_request = None
                     return
             if delay > 0:
                 await asyncio.sleep(delay)
@@ -1962,6 +3443,604 @@ class GameController:
             task.cancel()
         self.ai_task = None
 
+    # ========================================================= memory management
+    @staticmethod
+    def _compact_history_record(rec: dict[str, Any]) -> dict[str, Any]:
+        res = rec.get("result") or {}
+        white = rec.get("white") or {}
+        black = rec.get("black") or {}
+        return {
+            "id": rec.get("id"),
+            "match_id": rec.get("match_id"),
+            "finished_at": rec.get("finished_at"),
+            "finished_at_iso": rec.get("finished_at_iso"),
+            "mode": rec.get("mode"),
+            "white": {
+                "kind": white.get("kind"),
+                "name": white.get("name"),
+                "provider": white.get("provider"),
+                "model": white.get("model"),
+                "reasoning_effort": white.get("reasoning_effort"),
+            },
+            "black": {
+                "kind": black.get("kind"),
+                "name": black.get("name"),
+                "provider": black.get("provider"),
+                "model": black.get("model"),
+                "reasoning_effort": black.get("reasoning_effort"),
+            },
+            "result": {
+                "winner": res.get("winner"),
+                "winner_name": res.get("winner_name"),
+                "reason": res.get("reason"),
+                "text": res.get("text"),
+                "pgn_result": res.get("pgn_result"),
+                "is_draw": res.get("is_draw"),
+            },
+            "duration_s": rec.get("duration_s"),
+            "moves_count": len(rec.get("moves") or []),
+            "review_count": len(rec.get("reviews") or []),
+            "comment_count": len(rec.get("comments") or []),
+            "mistake_count": len(rec.get("key_mistakes") or []),
+            "has_pgn": bool(rec.get("pgn")),
+        }
+
+    def list_match_history(self, *, limit: int = 100, offset: int = 0) -> dict[str, Any]:
+        limit = max(1, min(500, int(limit)))
+        offset = max(0, int(offset))
+        newest = list(reversed(self.match_history))
+        total = len(newest)
+        rows = [self._compact_history_record(r) for r in newest[offset : offset + limit]]
+        return {"total": total, "offset": offset, "limit": limit, "count": len(rows), "matches": rows}
+
+    def search_match_history(
+        self,
+        query: str = "",
+        *,
+        side: str | None = None,
+        result: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ) -> dict[str, Any]:
+        q = (query or "").strip().lower()
+        side = (side or "").strip().lower() or None
+        result_filter = (result or "").strip().lower() or None
+        limit = max(1, min(500, int(limit)))
+        offset = max(0, int(offset))
+        rows: list[dict[str, Any]] = []
+        for rec in reversed(self.match_history):
+            if side in ("ai", "human"):
+                kinds = {
+                    str((rec.get("white") or {}).get("kind") or ""),
+                    str((rec.get("black") or {}).get("kind") or ""),
+                }
+                if side not in kinds:
+                    continue
+            if result_filter:
+                res = rec.get("result") or {}
+                winner = res.get("winner")
+                pgn_result = str(res.get("pgn_result") or "")
+                reason = str(res.get("reason") or "").lower()
+                if result_filter in ("white", "white_wins", "1-0"):
+                    if winner != "white" and pgn_result != "1-0":
+                        continue
+                elif result_filter in ("black", "black_wins", "0-1"):
+                    if winner != "black" and pgn_result != "0-1":
+                        continue
+                elif result_filter in ("draw", "draws", "1/2-1/2"):
+                    if winner is not None and pgn_result != "1/2-1/2":
+                        continue
+                elif result_filter in ("win", "decisive"):
+                    if winner is None:
+                        continue
+                elif result_filter not in (
+                    "white",
+                    "black",
+                    "draw",
+                    "draws",
+                    "win",
+                    "white_wins",
+                    "black_wins",
+                    "1-0",
+                    "0-1",
+                    "1/2-1/2",
+                    "decisive",
+                ) and result_filter not in reason:
+                    continue
+            if q:
+                hay_parts = [
+                    str(rec.get("id") or ""),
+                    str(rec.get("match_id") or ""),
+                    str(rec.get("pgn") or ""),
+                    " ".join(str(x) for x in (rec.get("moves") or [])),
+                    str((rec.get("white") or {}).get("name") or ""),
+                    str((rec.get("white") or {}).get("model") or ""),
+                    str((rec.get("black") or {}).get("name") or ""),
+                    str((rec.get("black") or {}).get("model") or ""),
+                    str((rec.get("result") or {}).get("text") or ""),
+                    " ".join(
+                        str(r.get("text") or "") for r in (rec.get("reviews") or []) if isinstance(r, dict)
+                    ),
+                    " ".join(
+                        str(c.get("text") or "") for c in (rec.get("comments") or []) if isinstance(c, dict)
+                    ),
+                    " ".join(
+                        str(m.get("note") or "") for m in (rec.get("key_mistakes") or []) if isinstance(m, dict)
+                    ),
+                ]
+                if q not in "\n".join(hay_parts).lower():
+                    continue
+            rows.append(self._compact_history_record(rec))
+        total = len(rows)
+        return {"total": total, "offset": offset, "limit": limit, "count": len(rows[offset : offset + limit]), "matches": rows[offset : offset + limit]}
+
+    def get_match_record(self, match_id: str) -> dict[str, Any] | None:
+        for rec in reversed(self.match_history):
+            if rec.get("id") == match_id or rec.get("match_id") == match_id:
+                out = dict(rec)
+                if not out.get("reviews"):
+                    stored_reviews = self.storage.load_match_reviews(match_id) or self.storage.load_match_reviews(
+                        str(rec.get("id") or "")
+                    )
+                    if stored_reviews:
+                        out["reviews"] = stored_reviews
+                if not out.get("comments"):
+                    stored_comments = self.storage.load_comments(str(rec.get("match_id") or match_id))
+                    if stored_comments:
+                        out["comments"] = stored_comments
+                return out
+        stored = self.storage.load_match_record(match_id)
+        if stored is not None:
+            if not stored.get("reviews"):
+                stored["reviews"] = self.storage.load_match_reviews(match_id)
+            if not stored.get("comments"):
+                stored["comments"] = self.storage.load_comments(str(stored.get("match_id") or match_id))
+        return stored
+
+    async def delete_match(self, match_id: str) -> dict[str, Any]:
+        async with self._lock:
+            match_id = str(match_id or "")
+            kept = [
+                r
+                for r in self.match_history
+                if r.get("id") != match_id and r.get("match_id") != match_id
+            ]
+            if len(kept) == len(self.match_history):
+                raise GameError("Match record not found.", code="not_found", status=404)
+            # Remove by both id and match_id (a match id may refer to one record).
+            removed_ids = [
+                str(r.get("id"))
+                for r in self.match_history
+                if r.get("id") == match_id or r.get("match_id") == match_id
+            ]
+            self.match_history = kept
+            self.storage.save_match_history(self.match_history)
+            for rid in removed_ids:
+                self.storage.delete_match_record(rid)
+            self.storage.delete_match_record(match_id)
+            if self._current_summary_id in removed_ids:
+                self._current_summary_id = None
+            self._emit("memory_deleted", {"match_id": match_id, "remaining": len(self.match_history)})
+            return {"deleted": match_id, "remaining": len(self.match_history), "state": self.get_state()}
+
+    async def delete_matches(self, match_ids: list[str]) -> dict[str, Any]:
+        async with self._lock:
+            ids = {str(x) for x in (match_ids or []) if str(x)}
+            removed: list[str] = []
+            kept: list[dict[str, Any]] = []
+            for rec in self.match_history:
+                if rec.get("id") in ids or rec.get("match_id") in ids:
+                    removed.append(str(rec.get("id") or rec.get("match_id")))
+                else:
+                    kept.append(rec)
+            if removed:
+                self.match_history = kept
+                self.storage.save_match_history(self.match_history)
+                for rid in removed:
+                    self.storage.delete_match_record(rid)
+                for mid in ids:
+                    self.storage.delete_match_record(mid)
+                if self._current_summary_id in removed:
+                    self._current_summary_id = None
+                self._emit("memory_deleted", {"match_ids": removed, "remaining": len(self.match_history)})
+            return {"deleted": removed, "count": len(removed), "remaining": len(self.match_history)}
+
+    async def clear_match_history(self) -> dict[str, Any]:
+        async with self._lock:
+            count = len(self.match_history)
+            self.match_history = []
+            self._current_summary_id = None
+            self.storage.clear_match_history()
+            self._emit("memory_cleared", {"cleared": count})
+            return {"cleared": count, "remaining": 0, "state": self.get_state()}
+
+    def export_memory(self) -> dict[str, Any]:
+        package = export_memory(self.match_history)
+        package["options"] = {
+            "memory_scope": self.options.get("memory_scope", "shared"),
+            "memory_budget_chars": self.options.get("memory_budget_chars", DEFAULT_CONTEXT_CHARS),
+        }
+        return package
+
+    # ============================================================== restore
+    def _restore_player_cfg(self, side: str, data: dict[str, Any] | None) -> PlayerConfig:
+        data = data or {}
+        kind = str(data.get("kind") or "ai")
+        if kind == "human":
+            return PlayerConfig(side=side, kind="human", display_name=data.get("display_name") or "Human")
+        try:
+            gen_timeout = self._parse_optional_timeout("generation_timeout", data.get("generation_timeout"))
+        except ConfigError:
+            gen_timeout = None
+
+        def _num(key: str, default: float) -> float:
+            try:
+                val = float(data.get(key, default))
+                return val if math.isfinite(val) and val > 0 else default
+            except (TypeError, ValueError):
+                return default
+
+        return PlayerConfig(
+            side=side,
+            kind="ai",
+            provider=str(data.get("provider") or ""),
+            base_url=str(data.get("base_url") or ""),
+            api_key="",  # API keys are never persisted to disk.
+            model=str(data.get("model") or ""),
+            reasoning_effort=str(data.get("reasoning_effort") or "auto"),
+            temperature=data.get("temperature"),
+            max_tokens=data.get("max_tokens"),
+            display_name=data.get("display_name") or data.get("model"),
+            stream=bool(data.get("stream", True)),
+            generation_timeout=gen_timeout,
+            connect_timeout=_num("connect_timeout", DEFAULT_CONNECT_TIMEOUT),
+            header_timeout=_num("header_timeout", DEFAULT_HEADER_TIMEOUT),
+            first_token_timeout=_num("first_token_timeout", DEFAULT_FIRST_TOKEN_TIMEOUT),
+            idle_timeout=_num("idle_timeout", DEFAULT_IDLE_TIMEOUT),
+        )
+
+    async def restore(self) -> dict[str, Any] | None:
+        """Restore the last saved match snapshot after an application restart.
+
+        Completed games are restored fully (history, PGN, reviews, comments,
+        memory).  An interrupted active game is restored as a read-only paused
+        snapshot because secrets (API keys) are intentionally never persisted;
+        start a New Match to continue playing with fresh provider settings.
+        """
+        async with self._lock:
+            saved = self.storage.load_state()
+            session = self.storage.load_session() or {}
+            if not isinstance(saved, dict) or not saved.get("match_id") or saved.get("match_id") == "none":
+                return None
+            if saved.get("state") in (None, "idle") and not saved.get("history"):
+                return None
+            self.match_id = str(saved.get("match_id"))
+            self.mode = saved.get("mode") or (
+                "human_vs_ai" if saved.get("human_side") else "ai_vs_ai"
+            )
+            self.human_side = saved.get("human_side")
+            players_src = {
+                "white": (session.get("white") or (saved.get("players") or {}).get("white") or {}),
+                "black": (session.get("black") or (saved.get("players") or {}).get("black") or {}),
+            }
+            self.configs = {
+                "white": self._restore_player_cfg("white", players_src["white"]),
+                "black": self._restore_player_cfg("black", players_src["black"]),
+            }
+            self.capabilities = {}
+            raw_history = saved.get("history") or []
+
+            # ---- anti-cheat: verify the immutable move audit chain on resume ----
+            chain_ok, chain_err, chain_entries = self.storage.verify_move_audit_chain()
+            if chain_ok and raw_history and not self.storage.move_audit_path.exists():
+                chain_ok = False
+                chain_err = "move_audit.jsonl is missing but saved history contains moves"
+            if chain_ok and raw_history:
+                # The audit log is append-only and shared by all matches in this
+                # logs directory.  A finished match can therefore contain entries
+                # from earlier games, and human undo legitimately leaves superseded
+                # entries in the chain.  What must hold is that every move in the
+                # saved history appears in order in this match's audit entries with
+                # the exact same player / parsed move / FEN triplet.
+                match_entries = [
+                    e for e in chain_entries if str(e.get("match_id") or "") == self.match_id
+                ]
+                if not match_entries:
+                    legacy_entries = [e for e in chain_entries if not e.get("match_id")]
+                    if legacy_entries:
+                        match_entries = legacy_entries
+                if not match_entries:
+                    chain_ok = False
+                    chain_err = (
+                        f"move_audit.jsonl has no entries for match {self.match_id} "
+                        f"but saved history contains {len(raw_history)} move(s)"
+                    )
+                else:
+                    cursor = 0
+                    for move_idx, item in enumerate(raw_history, start=1):
+                        if not isinstance(item, dict):
+                            continue
+                        uci = str(item.get("uci") or "")
+                        color = str(item.get("color") or "")
+                        fen_before = str(item.get("fen_before") or "")
+                        fen_after = str(item.get("fen_after") or "")
+                        found = False
+                        while cursor < len(match_entries):
+                            entry = match_entries[cursor]
+                            cursor += 1
+                            if (
+                                str(entry.get("parsed_move") or "") == uci
+                                and str(entry.get("fen_before") or "") == fen_before
+                                and str(entry.get("fen_after") or "") == fen_after
+                                and str(entry.get("player") or "") == color
+                            ):
+                                found = True
+                                break
+                        if not found:
+                            chain_ok = False
+                            chain_err = (
+                                "move_audit.jsonl has no matching audit entry for saved move "
+                                f"#{move_idx} ({uci or '?'}) — history and audit trail diverge"
+                            )
+                            break
+            if not chain_ok:
+                reason = f"move_audit.jsonl chain verification failed: {chain_err}"
+                self.halted = True
+                self.tamper_reason = reason
+                self.state = "halted"
+                self.error_state = f"CRITICAL TAMPER_DETECTED: {reason}"
+                self.status_text = (
+                    "CRITICAL TAMPER_DETECTED — the saved match audit chain failed verification. "
+                    "Resume was refused; see progress/ALERT_TAMPER.md."
+                )
+                self.result = None
+                self.restored_from_disk = True
+                self._restored_at = time.time()
+                self.storage.write_tamper_alert(reason, {"match_id": self.match_id})
+                self._emit(
+                    "TAMPER_DETECTED",
+                    {
+                        "event": "CRITICAL TAMPER_DETECTED",
+                        "level": "CRITICAL",
+                        "reason": reason,
+                        "match_id": self.match_id,
+                        "timestamp": self._iso_now(),
+                    },
+                    persist=False,
+                    broadcast=False,
+                )
+                return self.get_state()
+
+            records: list[MoveRecord] = []
+            for item in raw_history:
+                if not isinstance(item, dict):
+                    continue
+                try:
+                    records.append(
+                        MoveRecord(
+                            ply=int(item.get("ply") or len(records) + 1),
+                            color=str(item.get("color") or "white"),
+                            uci=str(item.get("uci") or ""),
+                            san=str(item.get("san") or ""),
+                            fen_before=str(item.get("fen_before") or ""),
+                            fen_after=str(item.get("fen_after") or ""),
+                            captured=item.get("captured"),
+                            captured_color=item.get("captured_color"),
+                            is_check=bool(item.get("is_check")),
+                            is_checkmate=bool(item.get("is_checkmate")),
+                            actor=str(item.get("actor") or "ai"),
+                            comment=str(item.get("comment") or ""),
+                            latency_ms=item.get("latency_ms"),
+                            reasoning_effort=item.get("reasoning_effort"),
+                            turn_id=item.get("turn_id"),
+                            warnings=list(item.get("warnings") or []),
+                            timestamp=float(item.get("timestamp") or 0.0),
+                        )
+                    )
+                except (TypeError, ValueError):
+                    continue
+            self.history = records
+            raw_position_log = saved.get("position_log")
+            position_log: list[dict[str, Any]] = []
+            if isinstance(raw_position_log, list) and raw_position_log:
+                position_log = [dict(item) for item in raw_position_log if isinstance(item, dict)]
+            if not position_log and records:
+                position_log = [
+                    {
+                        "kind": "move",
+                        "uci": rec.uci,
+                        "color": rec.color,
+                        "ply": rec.ply,
+                        "turn_id": rec.turn_id,
+                        "actor": rec.actor,
+                    }
+                    for rec in records
+                ]
+            self.position_log = position_log
+            self.engine = ChessEngine()
+            try:
+                if position_log:
+                    self.engine.rebuild_from_position_log(position_log)
+                elif saved.get("fen"):
+                    import chess as _chess
+
+                    self.engine.board = _chess.Board(str(saved["fen"]))
+                saved_fen = saved.get("fen")
+                if saved_fen and str(saved_fen) != self.engine.fen():
+                    raise ValueError("saved FEN does not match replayed move/skip history")
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Restored history replay failed: %s", exc)
+                reason = f"restored board/history mismatch: {exc}"
+                self.halted = True
+                self.tamper_reason = reason
+                self.state = "halted"
+                self.error_state = f"CRITICAL TAMPER_DETECTED: {reason}"
+                self.status_text = (
+                    "CRITICAL TAMPER_DETECTED — restored FEN did not match the move history. "
+                    "Resume was refused; see progress/ALERT_TAMPER.md."
+                )
+                self.read_only = True
+                self.restored_from_disk = True
+                self.storage.write_tamper_alert(reason, {"match_id": self.match_id})
+                try:
+                    import chess as _chess
+
+                    self.engine.board = _chess.Board(str(saved.get("fen") or ""))
+                except Exception:  # noqa: BLE001
+                    self.engine.reset()
+            # Restore timeout counters / application events (never replayed as moves).
+            tc_src = saved.get("timeout_count") or session.get("timeout_count") or {}
+            self.timeout_count = {
+                "white": int(tc_src.get("white") or 0),
+                "black": int(tc_src.get("black") or 0),
+            }
+            self.timeout_events = [
+                dict(e)
+                for e in (saved.get("timeout_events") or session.get("timeout_events") or [])
+                if isinstance(e, dict)
+            ]
+            self.pending_timeout_notices = {"white": [], "black": []}
+            self.pending_reasoning_notices = {"white": [], "black": []}
+            self.reasoning_changes = [
+                dict(r)
+                for r in (
+                    saved.get("reasoning_changes") or session.get("reasoning_changes") or []
+                )
+                if isinstance(r, dict)
+            ]
+            self.chat = [dict(m) for m in (saved.get("chat") or []) if isinstance(m, dict)]
+            self.chat_seq = max([int(m.get("seq") or 0) for m in self.chat] + [len(self.chat)])
+            # Prefer persisted reviews (including ones written after the last state snapshot).
+            rec_for_match = None
+            for rec in reversed(self.match_history):
+                if rec.get("match_id") == self.match_id or rec.get("id") == self.match_id:
+                    rec_for_match = rec
+                    break
+            restored_reviews = list(saved.get("reviews") or [])
+            if rec_for_match is not None:
+                self._current_summary_id = rec_for_match.get("id")
+                rec_reviews = rec_for_match.get("reviews") or []
+                if len(rec_reviews) >= len(restored_reviews):
+                    restored_reviews = rec_reviews
+                if not self.chat and rec_for_match.get("comments"):
+                    self.chat = [dict(m) for m in rec_for_match["comments"] if isinstance(m, dict)]
+            self.reviews = [dict(r) for r in restored_reviews]
+            self.review_seq = max([int(r.get("seq") or 0) for r in self.reviews] + [len(self.reviews)])
+            self.result = saved.get("result")
+            # Restore stats as best-effort observed counters.
+            saved_stats = saved.get("stats") or {}
+            self.stats = MatchStats()
+            for side in ("white", "black"):
+                side_saved = saved_stats.get(side) or {}
+                ps = self.stats.for_side(side)
+                cfg = self.configs.get(side)
+                ps.model = str(side_saved.get("model") or (cfg.model if cfg and cfg.kind == "ai" else "Human"))
+                ps.provider = str(side_saved.get("provider") or (cfg.provider if cfg and cfg.kind == "ai" else "human"))
+                ps.reasoning_effort = str(side_saved.get("reasoning_effort") or "auto")
+                ps.accepted_moves = int(side_saved.get("accepted_moves") or 0)
+                ps.illegal_attempts = int(side_saved.get("illegal_attempts") or 0)
+                ps.parsing_failures = int(side_saved.get("parsing_failures") or 0)
+                ps.retries = int(side_saved.get("retries") or 0)
+                ps.provider_errors = int(side_saved.get("provider_errors") or 0)
+                ps.timeouts = int(side_saved.get("timeouts") or 0)
+                ps.total_thinking_ms = float(side_saved.get("total_thinking_ms") or 0.0)
+                ps.prompt_tokens = int(side_saved.get("prompt_tokens") or 0)
+                ps.completion_tokens = int(side_saved.get("completion_tokens") or 0)
+                ps.captures = int(side_saved.get("captures") or 0)
+                avg = side_saved.get("avg_response_ms")
+                if avg is not None:
+                    ps._response_count = max(1, ps.accepted_moves)
+                    ps._response_ms_total = float(avg) * ps._response_count
+            self.stats.started_at = saved_stats.get("started_at")
+            self.stats.ended_at = saved_stats.get("ended_at")
+            self.stats.duration_s = saved_stats.get("duration_s")
+            self.stats.result = self.result
+            self.rule_changes = list(saved.get("rule_changes") or [])
+            self.last_warnings = list(saved.get("warnings") or [])
+            self.undo_count = int(saved.get("undo_count") or 0)
+            self.error_state = saved.get("error_state")
+            self.active_side = saved.get("active_side") or (self.engine.turn() and "white" or "black")
+            if saved.get("active_side") in ("white", "black"):
+                self.active_side = saved["active_side"]
+            self.turn_id = saved.get("turn_id") or "t0"
+            self.turn_counter = 0
+            if isinstance(self.turn_id, str) and self.turn_id.startswith("t") and self.turn_id[1:].isdigit():
+                self.turn_counter = int(self.turn_id[1:])
+            # Restore options, clock settings and (optionally) clock elapsed values.
+            saved_options = session.get("options")
+            if isinstance(saved_options, dict):
+                try:
+                    patch = self._validate_options_patch(saved_options)
+                    self.options.update(patch)
+                    self.max_provider_retries = int(self.options.get("provider_retries", self.max_provider_retries))
+                    self.max_invalid_retries = int(self.options.get("invalid_retries", self.max_invalid_retries))
+                except GameError:
+                    pass
+            clock_saved = saved.get("clock") or session.get("clock") or {}
+            try:
+                total, move = validate_clock_config(
+                    clock_saved.get("total_limit"), clock_saved.get("move_limit")
+                )
+            except ClockConfigError:
+                total, move = None, None
+            self.clocks = ClockManager(total_limit=total, move_limit=move, clock=self._clock_fn)
+            now = self._clock_fn()
+            elapsed_total = float(clock_saved.get("elapsed_total") or 0.0)
+            elapsed_move = float(clock_saved.get("elapsed_move") or 0.0)
+            if not self.halted and saved.get("state") == "finished":
+                self.state = "finished"
+                self.clocks._started = True
+                self.clocks._match_start = now - elapsed_total
+                self.clocks._turn_start = now - elapsed_move
+                self.clocks._paused = True
+                self.clocks._paused_at = now
+                self.clocks._paused_total = 0.0
+                records_stats = self.stats
+                self.status_text = (self.result or {}).get("result_text") or "Restored completed match."
+            elif not self.halted:
+                self.state = "paused"
+                self.clocks._started = True
+                self.clocks._match_start = now - elapsed_total
+                self.clocks._turn_start = now - elapsed_move
+                self.clocks._paused = True
+                self.clocks._paused_at = now
+                self.clocks._paused_total = 0.0
+                self.status_text = (
+                    "Restored the previous unfinished match after restart in read-only paused state "
+                    "(provider credentials are never persisted). Start a New Match to continue playing."
+                )
+            self.active_request = None
+            self.ai_task = None
+            self.ticker_task = None
+            self.providers = {}
+            self.last_activity = self.last_activity or None
+            self.restored_from_disk = True
+            self._restored_at = time.time()
+            saved_events = saved.get("events")
+            if isinstance(saved_events, list):
+                self.events = [e for e in saved_events if isinstance(e, dict)][-100:]
+                self.event_seq = max([int(e.get("seq") or 0) for e in self.events] + [int(saved.get("event_seq") or 0)])
+            self._emit(
+                "state_restored",
+                {
+                    "match_id": self.match_id,
+                    "restored_state": saved.get("state"),
+                    "read_only": self.state != "finished",
+                    "memory_count": len(self.match_history),
+                },
+                persist=False,
+                broadcast=False,
+            )
+            return self.get_state()
+
+    def _restored_guard(self) -> None:
+        if self.restored_from_disk and self.state != "finished":
+            raise GameError(
+                "This match was restored after a restart in read-only paused state. Start a New Match to continue playing.",
+                code="restored_readonly",
+                status=409,
+            )
+
     # ============================================================== teardown
     async def _teardown_locked(self) -> None:
         self._cancel_ai_task_locked("restart")
@@ -1982,6 +4061,13 @@ class GameController:
     async def shutdown(self) -> None:
         self._closed = True
         async with self._lock:
+            if self.state in ("running", "paused", "ready"):
+                try:
+                    saved = self.get_state(include_events=True, recent_events=100)
+                    saved["state"] = "paused" if self.state == "running" else self.state
+                    self.storage.save_state(saved)
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning("Shutdown state snapshot failed: %s", exc)
             await self._teardown_locked()
 
     # ================================================================= PGN

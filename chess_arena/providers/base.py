@@ -6,7 +6,7 @@ import email.utils
 import json
 import time
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Callable
 
 import httpx
 
@@ -80,6 +80,11 @@ class ProviderConfig:
             "max_tokens": self.max_tokens,
             "manual_reasoning_levels": list(self.manual_reasoning_levels or []),
             "manual_reasoning_parameter": self.manual_reasoning_parameter,
+            "stream": self.stream,
+            "connect_timeout": self.connect_timeout,
+            "header_timeout": self.header_timeout,
+            "first_token_timeout": self.first_token_timeout,
+            "idle_timeout": self.idle_timeout,
             "has_api_key": bool(self.api_key),
         }
 
@@ -136,6 +141,24 @@ class GenerationRequest:
     max_tokens: int | None = None
     timeout: float | None = None  # overall deadline (None = unlimited)
     extra: dict[str, Any] = field(default_factory=dict)
+    # Streaming/activity hook.  Called only with output the provider actually
+    # exposes: kind is "content" (answer text delta) or "reasoning" (provider
+    # exposed reasoning delta); meta may carry usage/status details.
+    on_stream: Callable[[str, str, dict[str, Any]], None] | None = None
+    stream: bool | None = None  # override ProviderConfig.stream for this request
+
+    def emit_stream(self, kind: str, text: str, **meta: Any) -> None:
+        """Deliver one real provider output delta to the activity observer.
+
+        Exceptions in observers must never break generation.
+        """
+        cb = self.on_stream
+        if cb is None or (not text and not meta):
+            return
+        try:
+            cb(kind, text, dict(meta))
+        except Exception:  # noqa: BLE001 - observer failure is non-fatal
+            pass
 
 
 @dataclass
@@ -149,6 +172,8 @@ class GenerationResult:
     model: str | None = None
     chunks: int = 0
     raw_usage: dict[str, Any] | None = None
+    reasoning_text: str = ""
+    streamed: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -160,6 +185,8 @@ class GenerationResult:
             "ttft_ms": self.ttft_ms,
             "model": self.model,
             "chunks": self.chunks,
+            "reasoning_text": self.reasoning_text,
+            "streamed": self.streamed,
         }
 
 
@@ -308,6 +335,10 @@ class BaseProvider(abc.ABC):
     def __init__(self, config: ProviderConfig) -> None:
         self.config = config
         self._client: httpx.AsyncClient | None = None
+
+    def set_reasoning_effort(self, level: str) -> None:
+        """Update the adapter's reasoning-effort setting for subsequent calls."""
+        self.config.reasoning_effort = str(level or "auto")
 
     # -------------------------------------------------------------- client
     def _get_client(self) -> httpx.AsyncClient:

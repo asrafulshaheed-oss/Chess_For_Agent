@@ -3,6 +3,8 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
+import logging
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -24,6 +26,8 @@ from .providers.base import ProviderError
 from .providers.registry import create_provider, provider_defaults, resolve_provider_config
 from .security import SecurityError, sanitize_error_for_client
 
+logger = logging.getLogger(__name__)
+
 
 def create_app(controller: GameController | None = None, *, manage_lifecycle: bool = True) -> FastAPI:
     """Create the FastAPI application.
@@ -38,6 +42,10 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
     async def lifespan(app: FastAPI):
         app.state.controller = ctrl
         try:
+            try:
+                await ctrl.restore()
+            except Exception as exc:  # noqa: BLE001 - restore failure must not stop startup
+                logger.warning("State restore failed on startup: %s: %s", type(exc).__name__, exc)
             yield
         finally:
             if manage_lifecycle and owns_controller:
@@ -46,11 +54,89 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
     app = FastAPI(title="Chess Arena", version=__version__, lifespan=lifespan)
     app.state.controller = ctrl
 
+    _MUTATION_METHODS = ("POST", "PUT", "PATCH", "DELETE")
+    _HUMAN_ACTORS = {"", "human", "user", "owner", "browser"}
+
+    def _human_actor(value: Any) -> bool:
+        return str(value or "").strip().lower() in _HUMAN_ACTORS
+
+    def _request_actor(request: Request, payload: Any = None) -> str:
+        for header in ("x-chess-actor", "x-actor", "x-ai-player", "x-player-actor"):
+            val = request.headers.get(header)
+            if val:
+                return val.strip().lower()
+        q = request.query_params.get("actor")
+        if q:
+            return q.strip().lower()
+        if isinstance(payload, dict):
+            for key in ("actor", "requester", "player_actor"):
+                if payload.get(key) is not None:
+                    return str(payload[key]).strip().lower()
+        return "human"
+
+    def _cheat_response(route: str, reason: str, actor: str, payload: Any = None) -> JSONResponse:
+        try:
+            ctrl.record_cheat_attempt(
+                actor=actor or "unknown",
+                route=route,
+                method="POST",
+                reason=reason,
+                payload=payload,
+            )
+        except Exception:  # noqa: BLE001 - audit failure must still reject
+            pass
+        return JSONResponse(
+            status_code=403,
+            content={
+                "error": {
+                    "code": "ai_forbidden",
+                    "message": "AI players may only propose a legal move through /api/move; this action was rejected and audited.",
+                }
+            },
+        )
+
+    def _guard_payload_actor(request: Request, payload: Any, route: str) -> JSONResponse | None:
+        actor = _request_actor(request, payload)
+        if not _human_actor(actor):
+            return _cheat_response(route, "AI actor attempted a control/state-mutating action", actor, payload)
+        return None
+
+    async def _guard_route_actor(request: Request, route: str) -> JSONResponse | None:
+        """Guard a mutating route that has no declared body parameter.
+
+        Reads an optional JSON body only to detect an ``actor`` claim so an AI
+        cannot bypass the HTTP actor check by putting it in the request body.
+        """
+        payload: Any = None
+        try:
+            raw = await request.body()
+            if raw:
+                try:
+                    payload = json.loads(raw)
+                except (ValueError, json.JSONDecodeError):
+                    payload = raw[:200].decode("utf-8", errors="replace")
+        except Exception:  # noqa: BLE001 - malformed/unreadable body is not a cheat proof
+            payload = None
+        actor = _request_actor(request, payload if isinstance(payload, dict) else None)
+        if not _human_actor(actor):
+            return _cheat_response(route, "AI actor attempted a control/state-mutating action", actor, payload)
+        return None
+
     # ------------------------------------------------------------ middleware
     @app.middleware("http")
     async def security_middleware(request: Request, call_next):
         # Same-origin enforcement for state-changing requests (CSRF guard).
-        if request.method in ("POST", "PUT", "PATCH", "DELETE"):
+        if request.method in _MUTATION_METHODS:
+            path = request.url.path
+            if path.startswith("/api/") and path != "/api/move":
+                actor = _request_actor(request)
+                if not _human_actor(actor):
+                    return _cheat_response(
+                        path,
+                        "AI actor attempted a state-mutating route other than /api/move",
+                        actor,
+                        {"query": str(request.url.query)[:200]},
+                    )
             origin = request.headers.get("origin")
             if origin:
                 try:
@@ -117,8 +203,23 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
 
     # ------------------------------------------------------- provider helpers
     def _provider_from_payload(payload: dict[str, Any]):
+        # Provider test/model/capability probes may run from the mid-game swap
+        # modal with the API key field left blank ("keep current key"). Reuse
+        # the active player's key/base only for the same provider so the old
+        # key can never leak to a different provider.
+        data = dict(payload or {})
+        side_val = str(data.pop("side", "") or "").strip().lower()
+        if side_val in ("white", "black"):
+            cfg = ctrl.configs.get(side_val)
+            if cfg is not None and cfg.kind == "ai":
+                prov = str(data.get("provider") or cfg.provider).strip().lower()
+                if prov == cfg.provider:
+                    if not str(data.get("api_key") or "").strip():
+                        data["api_key"] = cfg.api_key
+                    if not str(data.get("base_url") or "").strip():
+                        data["base_url"] = cfg.base_url
         try:
-            pconf = resolve_provider_config(payload)
+            pconf = resolve_provider_config(data)
         except ConfigError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
         return pconf, create_provider(pconf)
@@ -187,72 +288,164 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
 
     # ------------------------------------------------------------- game API
     @app.post("/api/game/new")
-    async def api_game_new(payload: dict[str, Any] = Body(default_factory=dict)):
+    async def api_game_new(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/game/new")
+        if blocked is not None:
+            return blocked
         state = await ctrl.new_game(
             payload.get("white") or {},
             payload.get("black") or {},
             payload.get("clock") or {},
+            options=payload.get("options"),
         )
         return {"ok": True, "state": state}
 
+    @app.post("/api/game/options")
+    async def api_game_options(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/game/options")
+        if blocked is not None:
+            return blocked
+        state = await ctrl.update_options({k: v for k, v in payload.items() if k != "actor"})
+        return {"ok": True, "state": state}
+
     @app.post("/api/game/start")
-    async def api_game_start():
+    async def api_game_start(request: Request):
+        blocked = await _guard_route_actor(request, "/api/game/start")
+        if blocked is not None:
+            return blocked
         state = await ctrl.start()
         return {"ok": True, "state": state}
 
     @app.post("/api/game/move")
-    async def api_game_move(payload: dict[str, Any] = Body(default_factory=dict)):
+    async def api_game_move(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        actor = _request_actor(request, payload)
+        if not _human_actor(actor):
+            return _cheat_response(
+                "/api/game/move",
+                "AI actor used the human move route instead of /api/move",
+                actor,
+                payload,
+            )
+        allowed = {"move", "promotion", "comment", "actor"}
+        extra = sorted(k for k in payload if k not in allowed)
+        if extra:
+            return _cheat_response(
+                "/api/game/move",
+                f"disallowed field(s) on move endpoint: {', '.join(extra)}",
+                actor or "ai",
+                payload,
+            )
         move = payload.get("move")
         promotion = payload.get("promotion")
         record = await ctrl.play_human_move(move, promotion)
         return {"ok": True, "move": record, "state": ctrl.get_state()}
 
+    @app.post("/api/move")
+    async def api_move(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        """The single authoritative AI move-proposal channel: {move, comment}."""
+        actor = _request_actor(request, payload)
+        allowed_ai = {"move", "comment", "actor", "request_id", "turn_id", "state_version"}
+        allowed_human = {"move", "comment", "promotion", "actor"}
+        extra = sorted(k for k in payload if k not in (allowed_ai | allowed_human))
+        if extra:
+            return _cheat_response(
+                "/api/move",
+                f"disallowed state-mutating field(s) on /api/move: {', '.join(extra)}",
+                actor if not _human_actor(actor) else "ai",
+                payload,
+            )
+        if not _human_actor(actor):
+            if "promotion" in payload:
+                return _cheat_response(
+                    "/api/move",
+                    "AI move proposals must use a full UCI move string (promotion suffix), not a promotion field",
+                    actor,
+                    payload,
+                )
+            record = await ctrl.submit_ai_move_proposal(
+                payload.get("move"),
+                payload.get("comment", ""),
+                request_id=payload.get("request_id"),
+                turn_id=payload.get("turn_id"),
+                state_version=payload.get("state_version"),
+            )
+            return {"ok": True, "move": record, "state": ctrl.get_state()}
+        record = await ctrl.play_human_move(payload.get("move"), payload.get("promotion"))
+        return {"ok": True, "move": record, "state": ctrl.get_state()}
+
     @app.post("/api/game/undo")
-    async def api_game_undo(payload: dict[str, Any] = Body(default_factory=dict)):
+    async def api_game_undo(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/game/undo")
+        if blocked is not None:
+            return blocked
         side = payload.get("side") if isinstance(payload, dict) else None
         result = await ctrl.undo(side)
         return {"ok": True, **result}
 
     @app.post("/api/game/pause")
-    async def api_game_pause():
+    async def api_game_pause(request: Request):
+        blocked = await _guard_route_actor(request, "/api/game/pause")
+        if blocked is not None:
+            return blocked
         state = await ctrl.pause()
         return {"ok": True, "state": state}
 
     @app.post("/api/game/resume")
-    async def api_game_resume():
+    async def api_game_resume(request: Request):
+        blocked = await _guard_route_actor(request, "/api/game/resume")
+        if blocked is not None:
+            return blocked
         state = await ctrl.resume()
         return {"ok": True, "state": state}
 
     @app.post("/api/game/resign")
-    async def api_game_resign(payload: dict[str, Any] = Body(default_factory=dict)):
+    async def api_game_resign(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/game/resign")
+        if blocked is not None:
+            return blocked
         side = payload.get("side") if isinstance(payload, dict) else None
         state = await ctrl.resign(side)
         return {"ok": True, "state": state}
 
     @app.post("/api/game/retry")
-    async def api_game_retry():
+    async def api_game_retry(request: Request):
+        blocked = await _guard_route_actor(request, "/api/game/retry")
+        if blocked is not None:
+            return blocked
         state = await ctrl.retry_move()
         return {"ok": True, "state": state}
 
     @app.post("/api/game/clock")
-    async def api_game_clock(payload: dict[str, Any] = Body(default_factory=dict)):
+    async def api_game_clock(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/game/clock")
+        if blocked is not None:
+            return blocked
         state = await ctrl.update_clock(payload.get("total_limit"), payload.get("move_limit"))
         return {"ok": True, "state": state}
 
     @app.post("/api/game/swap_player")
-    async def api_game_swap_player(payload: dict[str, Any] = Body(default_factory=dict)):
+    async def api_game_swap_player(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/game/swap_player")
+        if blocked is not None:
+            return blocked
         side = str(payload.get("side") or "").strip().lower()
-        config = {k: v for k, v in payload.items() if k != "side"}
+        config = {k: v for k, v in payload.items() if k not in ("side", "actor")}
         state = await ctrl.swap_player(side, config)
         return {"ok": True, "state": state}
 
     @app.post("/api/game/chat")
-    async def api_game_chat(payload: dict[str, Any] = Body(default_factory=dict)):
+    async def api_game_chat(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/game/chat")
+        if blocked is not None:
+            return blocked
         state = await ctrl.add_human_chat(payload.get("text"))
         return {"ok": True, "state": state}
 
     @app.post("/api/game/reasoning")
-    async def api_game_reasoning(payload: dict[str, Any] = Body(default_factory=dict)):
+    async def api_game_reasoning(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/game/reasoning")
+        if blocked is not None:
+            return blocked
         state = await ctrl.update_reasoning(payload.get("side"), payload.get("reasoning_effort"))
         return {"ok": True, "state": state}
 
@@ -277,6 +470,96 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
     async def api_game_stats():
         return {"ok": True, "match_id": ctrl.match_id, "stats": ctrl.stats.to_dict(), "result": ctrl.result}
 
+    @app.get("/api/game/activity")
+    async def api_game_activity():
+        state = ctrl.get_state(include_events=False)
+        return {
+            "ok": True,
+            "match_id": ctrl.match_id,
+            "activity": state.get("activity"),
+            "thinking": state.get("thinking"),
+            "thinking_side": state.get("thinking_side"),
+            "thinking_elapsed_s": state.get("thinking_elapsed_s"),
+        }
+
+    # --------------------------------------------------------- match memory API
+    @app.get("/api/memory")
+    async def api_memory_list(limit: int = 100, offset: int = 0):
+        listing = ctrl.list_match_history(limit=limit, offset=offset)
+        return {
+            "ok": True,
+            **listing,
+            "memory": {
+                "enabled": bool(ctrl.options.get("previous_match_memory", True)),
+                "scope": ctrl.options.get("memory_scope", "shared"),
+                "budget_chars": ctrl.options.get("memory_budget_chars"),
+            },
+            "storage": ctrl.storage.status(),
+        }
+
+    @app.get("/api/memory/search")
+    async def api_memory_search(
+        q: str = "",
+        side: str | None = None,
+        result: str | None = None,
+        limit: int = 50,
+        offset: int = 0,
+    ):
+        found = ctrl.search_match_history(q, side=side, result=result, limit=limit, offset=offset)
+        return {"ok": True, "query": q, **found}
+
+    @app.get("/api/memory/export")
+    async def api_memory_export():
+        package = ctrl.export_memory()
+        return JSONResponse(
+            content=package,
+            headers={
+                "Content-Disposition": 'attachment; filename="chess_arena_memory_export.json"',
+            },
+        )
+
+    @app.post("/api/memory/delete")
+    async def api_memory_delete_many(request: Request, payload: dict[str, Any] = Body(default_factory=dict)):
+        blocked = _guard_payload_actor(request, payload, "/api/memory/delete")
+        if blocked is not None:
+            return blocked
+        ids = payload.get("ids")
+        if not isinstance(ids, list):
+            raise HTTPException(status_code=422, detail="ids must be a list of match ids")
+        result = await ctrl.delete_matches([str(x) for x in ids])
+        return {"ok": True, **result}
+
+    @app.delete("/api/memory")
+    async def api_memory_clear(request: Request):
+        blocked = await _guard_route_actor(request, "/api/memory")
+        if blocked is not None:
+            return blocked
+        result = await ctrl.clear_match_history()
+        return {"ok": True, **result}
+
+    @app.post("/api/memory/clear")
+    async def api_memory_clear_post(request: Request):
+        blocked = _guard_payload_actor(request, {}, "/api/memory/clear")
+        if blocked is not None:
+            return blocked
+        result = await ctrl.clear_match_history()
+        return {"ok": True, **result}
+
+    @app.get("/api/memory/{match_id}")
+    async def api_memory_detail(match_id: str):
+        record = ctrl.get_match_record(match_id)
+        if record is None:
+            raise GameError("Match record not found.", code="not_found", status=404)
+        return {"ok": True, "match": record}
+
+    @app.delete("/api/memory/{match_id}")
+    async def api_memory_delete(match_id: str, request: Request):
+        blocked = await _guard_route_actor(request, f"/api/memory/{match_id[:80]}")
+        if blocked is not None:
+            return blocked
+        result = await ctrl.delete_match(match_id)
+        return {"ok": True, **result}
+
     # -------------------------------------------------------------- websocket
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket):
@@ -293,8 +576,8 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
                 await ws.send_json(message)
         except WebSocketDisconnect:
             pass
-        except Exception:  # noqa: BLE001 - connection closed / cancelled
-            pass
+        except Exception as exc:  # noqa: BLE001 - connection closed / cancelled
+            logger.debug("WebSocket closed: %s: %s", type(exc).__name__, exc)
         finally:
             ctrl.unsubscribe(queue)
 
