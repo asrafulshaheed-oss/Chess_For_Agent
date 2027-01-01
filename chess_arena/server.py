@@ -154,11 +154,16 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
         response.headers.setdefault("X-Content-Type-Options", "nosniff")
         response.headers.setdefault("X-Frame-Options", "DENY")
         response.headers.setdefault("Referrer-Policy", "no-referrer")
-        response.headers.setdefault(
-            "Content-Security-Policy",
-            "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
-            "connect-src 'self' ws: wss:; script-src 'self'; font-src 'self' data:",
-        )
+        # The bundled static offline edition (/offline) is a self-contained
+        # single-file app whose inline script must execute, and which may call
+        # user-configured providers directly from the browser. The backend UI
+        # keeps the strict self-only CSP.
+        if request.url.path != "/offline":
+            response.headers.setdefault(
+                "Content-Security-Policy",
+                "default-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; "
+                "connect-src 'self' ws: wss:; script-src 'self'; font-src 'self' data:",
+            )
         response.headers.setdefault("Cache-Control", "no-store")
         return response
 
