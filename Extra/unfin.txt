@@ -10,3 +10,14 @@ while you read : fet1.md fet2.md fet3.md fet4.md and new.md and new1.md , theme.
 double check everything, test everything , make it perfect.
   ask before updating github repo both .
 don't upload api keys or secrets.
+
+/home/boss/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/Extra/bugs22.md
+/home/boss/Shared/All-Projects/Github_Projects/Series-C/Chess_For_Agent/Extra/bugs2.md
+
+
+try to understand first , then make the project best 
+
+upload Extra folder with all files again in github. as files can be modified or new files added or some files deleted. 
+
+read recom.md , priotize it over previous instructions that might conflict. 
+read also rev1.md , and priotize rev1.md  over rev.md instructions if something conflict
