@@ -101,8 +101,13 @@
               <button type="button" class="btn btn-primary btn-sm" data-nav="new-match">New Match</button>
             </div>
           </div>
+          <div class="links arena-start-links" style="margin:0 0 14px">
+            <a class="btn btn-primary" id="arena-play-offline" href="/offline">Play Offline</a>
+            <button type="button" class="btn btn-secondary" id="arena-human-ai">Human vs AI</button>
+            <button type="button" class="btn btn-secondary" id="arena-ai-vs-ai">AI vs AI Arena</button>
+          </div>
           <div id="arena-empty" class="notice" hidden>
-            <strong>No active match.</strong> Configure players, time control and options on New Match, then press Start Game — the board will open here. <button type="button" class="btn btn-primary btn-sm" data-nav="new-match">New Match</button>
+            <strong>Start playing.</strong> Play Offline instantly with no keys or network, or use Human vs AI / AI vs AI Arena to configure models through the guided New Match wizard. The starting board is ready below.
           </div>
           <div class="game-layout">
             <div class="board-column">
@@ -198,44 +203,98 @@
             <div>
               <span class="eyebrow">Play</span>
               <h1>New Match</h1>
-              <p>Who plays, how long they have and which arena options are enabled — review the current setup and start a server-authoritative match.</p>
+              <p>Guided setup — choose the match, connect and verify AI models, set reasoning and clocks, review, then start a server-authoritative match.</p>
             </div>
             <div class="page-actions">
-              <button type="button" class="btn btn-secondary btn-sm" data-nav="ai-players">AI Players</button>
-              <button type="button" class="btn btn-secondary btn-sm" data-nav="match-rules">Match Rules</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-nav="ai-players">Advanced: AI Players</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-nav="match-rules">Advanced: Match Rules</button>
             </div>
           </div>
-          <div class="newmatch-layout">
-            <div class="newmatch-main">
-              <div class="panel game-mode-card">
-                <div class="panel-head"><div><h3>Game Mode</h3><p class="hint">Who controls the pieces.</p></div></div>
-                <div class="mode-grid" id="setup-game-modes" role="radiogroup" aria-label="Game mode">
-                  <label class="mode-card"><input type="radio" name="setup-game-mode" value="ai_vs_ai" checked><div><strong>AI vs AI</strong><span>Model vs model</span><small>Both sides configured independently.</small></div></label>
-                  <label class="mode-card"><input type="radio" name="setup-game-mode" value="human_vs_ai"><div><strong>Human vs AI</strong><span>Take a seat</span><small>Set your color in AI Players.</small></div></label>
-                  <label class="mode-card disabled" title="Human vs Human is not supported — keep at least one AI player"><input type="radio" name="setup-game-mode" value="human_vs_human" disabled><div><strong>Human vs Human</strong><span>Not supported</span><small>Keep at least one AI player.</small></div></label>
+          <div class="wizard" id="new-match-wizard">
+            <div class="panel wizard-top">
+              <div class="wizard-top-row">
+                <div><div class="wizard-kicker">Your progress</div><div class="wizard-step-count" id="wizard-step-label">Step 1 of 6</div></div>
+                <div class="wizard-top-actions">
+                  <span id="wizard-config-state" class="badge">New configuration</span>
+                  <button type="button" class="btn btn-ghost btn-sm" id="wizard-reset">Reset wizard</button>
                 </div>
-                <div class="mode-hint" id="setup-mode-hint">AI vs AI — both sides are models; undo is disabled.</div>
               </div>
-              <div class="panel">
-                <div class="panel-title">Current configuration</div>
-                <div class="summary-grid">
-                  <div class="summary-card"><div class="sc-label">White</div><div class="sc-value" id="wm-white-kind">AI Model</div><div class="sc-meta" id="wm-white-model">—</div></div>
-                  <div class="summary-card"><div class="sc-label">Black</div><div class="sc-value" id="wm-black-kind">AI Model</div><div class="sc-meta" id="wm-black-model">—</div></div>
-                  <div class="summary-card"><div class="sc-label">Time control</div><div class="sc-value" id="wm-clock-summary">Unlimited</div><div class="sc-meta" id="wm-clock-meta">Total ∞ · Move ∞</div></div>
-                  <div class="summary-card"><div class="sc-label">Options</div><div class="sc-value" id="wm-options-summary">—</div><div class="sc-meta">Arena options enabled</div></div>
-                </div>
-                <p class="hint small" style="margin-top:12px">Edit players on <button type="button" class="inline-link" data-nav="ai-players">AI Players</button>; edit clocks and options on <button type="button" class="inline-link" data-nav="match-rules">Match Rules</button>.</p>
-              </div>
+              <ol class="wizard-steps" id="wizard-steps">
+                <li data-wizard-indicator="1"><span>1</span><div><strong>Choose your match</strong><small>AI vs AI or Human vs AI</small></div></li>
+                <li data-wizard-indicator="2"><span>2</span><div><strong>Connect AI models</strong><small>Providers, keys, models, inference</small></div></li>
+                <li data-wizard-indicator="3"><span>3</span><div><strong>Reasoning &amp; generation</strong><small>Reasoning effort per player</small></div></li>
+                <li data-wizard-indicator="4"><span>4</span><div><strong>Time control</strong><small>Clocks and time limits</small></div></li>
+                <li data-wizard-indicator="5"><span>5</span><div><strong>Features &amp; preferences</strong><small>Commentary, memory, presentation</small></div></li>
+                <li data-wizard-indicator="6"><span>6</span><div><strong>Review &amp; start</strong><small>Verify everything and start</small></div></li>
+              </ol>
             </div>
-            <div class="panel start-card">
-              <div class="panel-title">Start match</div>
-              <p class="hint">Every move is validated by the strict chess engine, clocks are authoritative, and the server keeps hash-chained histories, provider logs and memory.</p>
+            <div class="panel wizard-card" id="wizard-card">
+              <div class="wizard-step" data-wizard-panel="1">
+                <h2>Choose your match</h2>
+                <p class="hint">Pick AI vs AI to watch two models play, or Human vs AI to take a seat. You configure only the AI-controlled side in Human vs AI.</p>
+                <div class="mode-grid" id="wizard-mode-grid" role="radiogroup" aria-label="Match type">
+                  <label class="mode-card"><input type="radio" name="wizard-match-type" value="ai_vs_ai" checked><div><strong>AI vs AI</strong><span>Two models</span><small>White and Black are configured independently.</small></div></label>
+                  <label class="mode-card"><input type="radio" name="wizard-match-type" value="human_white"><div><strong>Human vs AI — you play White</strong><span>Take White</span><small>Configure Black as the AI opponent.</small></div></label>
+                  <label class="mode-card"><input type="radio" name="wizard-match-type" value="human_black"><div><strong>Human vs AI — you play Black</strong><span>Take Black</span><small>Configure White as the AI opponent.</small></div></label>
+                </div>
+                <div class="mode-hint" id="setup-mode-hint"></div>
+                <div id="wizard-saved-box" class="notice" hidden>
+                  <strong>Saved configuration found.</strong> <span id="wizard-saved-text">Your previous non-secret setup was restored (API keys must be re-entered).</span>
+                  <button type="button" class="btn btn-secondary btn-sm" id="wizard-resume-saved">Review saved setup</button>
+                </div>
+              </div>
+              <div class="wizard-step" data-wizard-panel="2" hidden>
+                <h2>Connect AI providers &amp; select models</h2>
+                <p class="hint">Choose provider and endpoint, then use <strong>Connect &amp; discover models</strong> to list models and run a real inference verification. Endpoint connectivity and model generation are reported separately.</p>
+                <div class="wiz-toolbar">
+                  <button type="button" class="btn btn-secondary btn-sm" id="wiz-copy-white">Copy White configuration → Black</button>
+                  <button type="button" class="btn btn-secondary btn-sm" id="wiz-copy-black">Copy Black configuration → White</button>
+                </div>
+                <div class="players-grid" id="wizard-verify-grid">
+                  <div class="wiz-card" id="wiz-verify-white"></div>
+                  <div class="wiz-card" id="wiz-verify-black"></div>
+                </div>
+                <div class="notice" id="wiz-skip-white" hidden>White is Human — no AI provider is needed for this side.</div>
+                <div class="notice" id="wiz-skip-black" hidden>Black is Human — no AI provider is needed for this side.</div>
+                <div id="wizard-providers-mount"></div>
+              </div>
+              <div class="wizard-step" data-wizard-panel="3" hidden>
+                <h2>Reasoning &amp; generation</h2>
+                <p class="hint">Choose reasoning effort for each AI player. Only supported levels are shown; advanced generation settings stay collapsed.</p>
+                <div class="players-grid">
+                  <div class="wiz-card" id="wiz-reasoning-white"></div>
+                  <div class="wiz-card" id="wiz-reasoning-black"></div>
+                </div>
+                <div class="notice" id="wiz-reasoning-skip-white" hidden>White is Human — no reasoning settings apply.</div>
+                <div class="notice" id="wiz-reasoning-skip-black" hidden>Black is Human — no reasoning settings apply.</div>
+              </div>
+              <div class="wizard-step" data-wizard-panel="4" hidden>
+                <h2>Time control</h2>
+                <p class="hint">Pick one of the four authoritative clock modes. Move-time expiry skips that turn; total-time expiry ends the match with the player who captured more pieces winning (tie = draw).</p>
+                <div id="wizard-clock-mount"></div>
+              </div>
+              <div class="wizard-step" data-wizard-panel="5" hidden>
+                <h2>Features &amp; preferences</h2>
+                <p class="hint">Optional features and arena preferences. Every option controls real functionality.</p>
+                <div id="wizard-features-mount"></div>
+              </div>
+              <div class="wizard-step" data-wizard-panel="6" hidden>
+                <h2>Review &amp; start</h2>
+                <p class="hint">Check both players, clocks and options. Use Edit to return to any step. Start becomes available when the required configuration is valid.</p>
+                <div class="players-grid" id="wizard-review-grid">
+                  <div class="wiz-card" id="wiz-review-white"></div>
+                  <div class="wiz-card" id="wiz-review-black"></div>
+                </div>
+                <div class="wiz-card" id="wiz-review-match"></div>
+              </div>
+              <div class="wizard-error" id="wizard-error" role="alert"></div>
               <div id="setup-error" class="form-error" role="alert"></div>
-              <button id="btn-start" class="btn btn-primary btn-lg" type="button">Start Game</button>
-              <div class="start-notes">
-                <div class="start-note"><strong>Human vs AI</strong><span>You play one side on the board; human undo is available for your moves.</span></div>
-                <div class="start-note"><strong>AI vs AI</strong><span>Both sides call their configured provider independently; undo is disabled.</span></div>
-                <div class="start-note"><strong>Server-side proxying</strong><span>API keys stay in server memory only and are never returned in state.</span></div>
+              <div class="wizard-nav">
+                <button type="button" class="btn btn-ghost" id="wizard-back">← Back</button>
+                <div class="links" style="margin-top:0">
+                  <button type="button" class="btn btn-primary" id="wizard-next">Continue →</button>
+                  <button type="button" class="btn btn-primary btn-lg" id="btn-start" hidden>Start Game</button>
+                </div>
               </div>
             </div>
           </div>
@@ -254,7 +313,8 @@
               <button type="button" class="btn btn-primary btn-sm" data-nav="new-match">New Match</button>
             </div>
           </div>
-          <div class="players-grid">
+          <div id="ai-players-mount">
+          <div class="players-grid" id="work-players-grid">
             <div class="panel player-setup" id="white-setup" data-side="white">
               <div class="player-setup-head">
                 <span class="side-token white-token">W</span>
@@ -347,6 +407,7 @@
               <div class="human-fields" hidden><p class="human-note">You will play Black directly on the board. In Human vs AI games you can undo your own moves as many times as you like.</p></div>
             </div>
           </div>
+          </div>
         </section>
 
         <!-- ======================== PROVIDERS & MODELS ======================== -->
@@ -394,7 +455,7 @@
             </div>
           </div>
           <div class="rules-layout">
-            <div class="panel clock-setup">
+            <div class="panel clock-setup" id="match-rules-clock-panel">
               <div class="panel-head"><div><h3>Time Control</h3><p class="hint">Shared total match time · per-move time limit</p></div></div>
               <div class="clock-modes" id="setup-clock-modes" role="radiogroup" aria-label="Time control mode">
                 <label class="clock-mode"><input type="radio" name="clock-mode" value="1" checked><div><strong>Unlimited</strong><span>Total ∞ · Move ∞</span><small>No deadlines. Stalls are detected and surfaced without forfeiting.</small></div></label>
@@ -587,6 +648,22 @@
                 <button type="button" class="btn btn-danger-ghost btn-sm" id="settings-clear-memory">Clear match memory</button>
               </div>
               <p class="hint small" style="margin-top:10px">Match memory is prompt context supplied to future AI prompts, not model training or fine-tuning.</p>
+            </div>
+            <div class="panel">
+              <div class="panel-title">Sound &amp; feedback</div>
+              <div class="setting-list">
+                <label class="feat"><input type="checkbox" id="sound-enabled" checked><span>Enable sound effects</span></label>
+                <label class="field"><span>Master volume</span><input id="sound-volume" type="range" min="0" max="100" step="5" value="70" style="accent-color:var(--accent)"></label>
+                <label class="feat"><input type="checkbox" id="sound-cat-moves" checked><span>Chess moves, captures &amp; promotion</span></label>
+                <label class="feat"><input type="checkbox" id="sound-cat-events" checked><span>Check, game start &amp; results</span></label>
+                <label class="feat"><input type="checkbox" id="sound-cat-ui" checked><span>Navigation &amp; configuration feedback</span></label>
+              </div>
+              <div class="links">
+                <button type="button" class="btn btn-ghost btn-sm" id="sound-preview-move">Preview move</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="sound-preview-capture">Preview capture</button>
+                <button type="button" class="btn btn-ghost btn-sm" id="sound-preview-end">Preview victory</button>
+              </div>
+              <p class="hint small" style="margin-top:8px">Original synthesized WebAudio sounds. Preferences are saved locally.</p>
             </div>
             <div class="panel">
               <div class="panel-title">About</div>

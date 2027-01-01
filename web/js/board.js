@@ -197,5 +197,27 @@ export class Board {
         sq + (piece ? ` ${piece}` : " empty")
       );
     }
+    this._animateLastMove();
+  }
+
+  _animateLastMove() {
+    if (!this.lastMove || !this.squareEls.size) return;
+    const key = `${this.lastMove.from}-${this.lastMove.to}-${this.turn}`;
+    if (key === this._lastAnimatedKey) return;
+    this._lastAnimatedKey = key;
+    if (document.body.classList.contains("animations-off")) return;
+    if (window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+    const toEl = this.squareEls.get(this.lastMove.to);
+    const fromEl = this.squareEls.get(this.lastMove.from);
+    if (!toEl || !fromEl) return;
+    const piece = toEl.querySelector(".piece");
+    if (!piece || !piece.animate) return;
+    try {
+      const a = toEl.getBoundingClientRect(), b = fromEl.getBoundingClientRect();
+      piece.animate(
+        [{ transform: `translate(${b.left - a.left}px,${b.top - a.top}px)` }, { transform: "translate(0,0)" }],
+        { duration: 190, easing: "cubic-bezier(.22,.61,.36,1)" }
+      );
+    } catch { /* animation optional */ }
   }
 }

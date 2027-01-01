@@ -179,6 +179,10 @@ function readOptionsFrom(slot) {
 
 function applyLocalOptions(opts) {
   localOptions = { ...defaultOptions(), ...(opts || {}) };
+  if (typeof soundPrefs !== "undefined") {
+    soundPrefs.enabled = Boolean(localOptions.sound);
+    if (typeof window.__workSoundSync === "function") window.__workSoundSync();
+  }
   const animationsOn = localOptions.animations !== false;
   document.body.classList.toggle("animations-off", !animationsOn);
   document.body.classList.toggle("sound-on", Boolean(localOptions.sound));
@@ -384,6 +388,7 @@ function applyProvider(side) {
   e.model.placeholder = kind === "colab" ? "Auto-detect from tunnel (optional)" : "Select or type a model id";
   e.testResult.hidden = true;
   renderCapabilities(side, null, "");
+  if (typeof invalidateWorkCheck === "function") { invalidateWorkCheck(side, false); if (currentWorkPage === "new-match") renderWorkWizard(); }
 }
 
 async function loadModels(side, { silent = false } = {}) {
@@ -410,9 +415,12 @@ async function loadModels(side, { silent = false } = {}) {
       e.model.value = models[0].id;
     }
     await loadCapabilities(side);
+    if (typeof workWizardCheck === "function") { const wc = workWizardCheck(side); wc.discoveredModels = models.map((m) => ({ id: m.id, name: m.name || m.id })); wc.models = models.length; wc.model = (e.model.value || "").trim(); }
     if (!silent) {
       e.capNote.textContent = `Found ${models.length} model(s)${e.provider.value === "colab" ? " on the tunnel" : ""}.`;
       e.capNote.className = "cap-note detected";
+      soundPlay("model");
+      if (currentWorkPage === "new-match") renderWorkWizard();
     }
   } catch (err) {
     if (!silent) {
@@ -439,15 +447,40 @@ async function loadCapabilities(side) {
   }
 }
 
-async function testConnection(side) {
+async function testConnection(side, opts = {}) {
   const e = els[side];
+  const verifyInference = opts.verifyInference !== false;
   e.test.disabled = true;
-  e.test.textContent = "Testing…";
+  e.test.textContent = verifyInference ? "Connecting & verifying…" : "Testing…";
   e.testResult.hidden = false;
   e.testResult.className = "test-result";
-  e.testResult.textContent = "Contacting provider…";
+  e.testResult.textContent = verifyInference ? "Discovering models and running a real inference probe…" : "Contacting provider…";
+  const wc = workWizardCheck(side);
+  wc.model = (e.model.value || "").trim(); wc.error = "";
   try {
-    const data = await api("/api/providers/test", { method: "POST", body: providerPayload(side) });
+    const payload = providerPayload(side);
+    payload.verify_inference = verifyInference;
+    payload.inference_stream = true;
+    payload.inference_timeout = 30;
+    const data = await api("/api/providers/test", { method: "POST", body: payload });
+    const models = data.models || [];
+    wc.discoveredModels = models.map((m) => ({ id: m.id, name: m.name || m.id }));
+    wc.models = models.length;
+    const ck = {};
+    for (const c of data.checks || []) ck[c.name] = c;
+    const stOf = (name) => { const c = ck[name]; if (!c) return null; return c.status === "verified" ? "ok" : c.status === "failed" ? "fail" : null; };
+    wc.endpoint = stOf("Endpoint reachable") || (data.connection_ok ? "ok" : (data.ok ? "ok" : "fail"));
+    wc.auth = stOf("Authentication successful") || (data.connection_ok || data.ok ? "ok" : (data.connection_health && data.connection_health.auth === false ? "fail" : null));
+    if (!verifyInference) wc.inference = null;
+    const inf = data.inference_health || {};
+    if (verifyInference) {
+      const infStatus = stOf("Inference verified");
+      wc.inference = infStatus || (inf.tested ? (inf.ok ? "ok" : "fail") : "fail");
+      const strStatus = stOf("Streaming verified");
+      wc.streaming = strStatus || (inf.tested ? (inf.ok ? (inf.streaming ? "ok" : "warn") : "fail") : "fail");
+      wc.inferenceModel = (e.model.value || "").trim();
+      if (wc.inference !== "ok") wc.error = inf.error || data.error || data.message || "Inference verification failed";
+    }
     if (data.models && data.models.length) {
       e.datalist.innerHTML = "";
       for (const m of data.models) {
@@ -463,22 +496,27 @@ async function testConnection(side) {
       }
     }
     if (data.capabilities) renderCapabilities(side, data.capabilities, e.model.value);
-    e.testResult.className = "test-result " + (data.ok ? "ok" : "fail");
+    wc.model = (e.model.value || "").trim();
+    if (verifyInference) wc.inferenceModel = wc.model;
+    if (wc.endpoint !== "ok" && data.ok) wc.endpoint = "ok";
+    if (wc.auth !== "ok" && data.ok) wc.auth = "ok";
+    const ok = data.ok && (!verifyInference || wc.inference === "ok");
+    e.testResult.className = "test-result " + (ok ? "ok" : "fail");
     e.testResult.innerHTML = "";
     const msg = document.createElement("div");
     msg.textContent = (data.ok ? "✓ " : "✕ ") + (data.message || data.error || "No response");
     e.testResult.appendChild(msg);
-    if (data.verified_layers && data.verified_layers.length) {
-      const layers = document.createElement("div");
-      layers.className = "layers";
-      for (const l of data.verified_layers) {
-        const s = document.createElement("span");
-        s.className = "layer";
-        s.textContent = l;
-        layers.appendChild(s);
-      }
-      e.testResult.appendChild(layers);
+    const steps = document.createElement("div");
+    steps.className = "wiz-chips";
+    steps.style.marginTop = "6px";
+    for (const c of data.checks || []) {
+      const cls = c.status === "verified" ? "ok" : c.status === "failed" ? "fail" : "pending";
+      const span = document.createElement("span");
+      span.className = "health-chip " + cls;
+      span.textContent = (cls === "ok" ? "✓ " : cls === "fail" ? "✕ " : "… ") + c.name + (c.detail ? " · " + c.detail : "");
+      steps.appendChild(span);
     }
+    if (steps.children.length) e.testResult.appendChild(steps);
     if (data.latency_ms !== null && data.latency_ms !== undefined) {
       const lat = document.createElement("div");
       lat.className = "hint small";
@@ -486,12 +524,17 @@ async function testConnection(side) {
       lat.textContent = `Latency ${Math.round(data.latency_ms)} ms` + (data.models ? ` · ${data.models.length} model(s)` : "");
       e.testResult.appendChild(lat);
     }
+    soundPlay(ok ? "connect_ok" : "connect_fail");
   } catch (err) {
+    wc.endpoint = "fail"; wc.auth = null; wc.inference = "fail"; wc.streaming = null; wc.model = (e.model.value || "").trim(); wc.inferenceModel = wc.model; wc.error = err.message || String(err);
     e.testResult.className = "test-result fail";
     e.testResult.textContent = "✕ " + err.message;
+    soundPlay("connect_fail");
   } finally {
     e.test.disabled = false;
     e.test.textContent = "Test connection";
+    saveWorkDraft();
+    if (currentWorkPage === "new-match") renderWorkWizard();
   }
 }
 
@@ -695,29 +738,22 @@ function initSetup() {
   writeOptionsTo("setup", savedOptions);
   writeOptionsTo("settings", savedOptions);
   applyLocalOptions(savedOptions);
-  document.querySelectorAll('input[name="setup-game-mode"]').forEach((r) =>
-    r.addEventListener("change", () => {
-      if (r.value === "ai_vs_ai") {
-        setKind("white", "ai");
-        setKind("black", "ai");
-      } else if (r.value === "human_vs_ai") {
-        if (sideKind.white !== "human" && sideKind.black !== "human") {
-          setKind("white", "human");
-          setKind("black", "ai");
-        }
-      }
-      syncWorkGameMode();
-    })
-  );
   for (const side of ["white", "black"]) {
     const panel = $(`${side}-setup`);
     if (!panel) continue;
-    const refresh = () => {
-      if (currentWorkPage === "new-match") renderNewMatchSummary();
+    const e = els[side];
+    const refresh = (ev) => {
+      if (ev && ev.target && ev.target.matches && ev.target.matches(".f-base,.f-model,.f-key")) {
+        invalidateWorkCheck(side, false);
+      }
+      saveWorkDraft();
+      if (currentWorkPage === "new-match") renderWorkWizard();
       if (currentWorkPage === "providers") renderProvidersWork();
     };
     panel.addEventListener("input", refresh);
     panel.addEventListener("change", refresh);
+    e.provider.addEventListener("change", () => { invalidateWorkCheck(side, false); soundPlay("provider"); saveWorkDraft(); renderWorkWizard(); });
+    e.effort.addEventListener("change", () => { soundPlay("reasoning"); saveWorkDraft(); if (currentWorkPage === "new-match") renderWorkWizard(); });
   }
   syncWorkGameMode();
 }
@@ -725,6 +761,10 @@ function initSetup() {
 async function startGame() {
   const errEl = $("setup-error");
   errEl.textContent = "";
+  if (currentWorkPage === "new-match") {
+    const werr = workWizardStepError(6);
+    if (werr) { errEl.textContent = werr; const we = $("wizard-error"); if (we) we.textContent = werr; return; }
+  }
   if (sideKind.white === "human" && sideKind.black === "human") {
     errEl.textContent = "Choose at least one AI player (AI vs AI or Human vs AI).";
     return;
@@ -778,6 +818,7 @@ async function startGame() {
     const started = await api("/api/game/start", { method: "POST", body: {} });
     setState(started.state);
     navigateWork("arena");
+    soundPlay("game_start");
     toast("Game started.", "ok");
   } catch (err) {
     errEl.textContent = err.message;
@@ -1382,6 +1423,8 @@ let currentWorkPage = null;
 let workDiagnostics = null;
 let analyticsLoaded = false;
 let workMonitorTab = "live-thinking";
+let lastMoveSoundKey = "";
+let lastEndSoundKey = "";
 
 function workPageFromHash() {
   const raw = (location.hash || "").replace(/^#\/?/, "").trim();
@@ -1420,50 +1463,11 @@ function showOnlyView(name) {
   currentWorkPage = name;
   setNavActive(name);
 }
-function renderNewMatchSummary() {
-  for (const side of ["white", "black"]) {
-    const kindEl = $(`wm-${side}-kind`);
-    const modelEl = $(`wm-${side}-model`);
-    const kind = sideKind[side];
-    if (kindEl) kindEl.textContent = kind === "human" ? "Human player" : "AI Model";
-    if (modelEl) {
-      if (kind === "human") modelEl.textContent = "Plays directly on the board";
-      else {
-        const e = els[side];
-        const prov = e && e.provider ? e.provider.value : "";
-        const meta = provMeta.get(prov);
-        const label = meta ? meta.label : prov || "provider";
-        const model = e && e.model ? (e.model.value || "no model selected") : "—";
-        const effort = e && e.effort ? (e.effort.value || "auto") : "auto";
-        modelEl.textContent = `${label} · ${model} · effort ${effort}`;
-      }
-    }
-  }
-  const clock = setupClock ? setupClock.update() : null;
-  const labels = { 1: "Unlimited", 2: "Move clock", 3: "Match clock", 4: "Full timer" };
-  if (clock) {
-    const cs = $("wm-clock-summary"), cm = $("wm-clock-meta");
-    if (cs) cs.textContent = labels[clock.mode] || "Unlimited";
-    if (cm) {
-      const tp = clock.total_limit === null ? "∞" : fmtDuration(clock.total_limit);
-      const mp = clock.move_limit === null ? "∞" : fmtDuration(clock.move_limit);
-      cm.textContent = `Total ${tp} · Move ${mp}${clock.valid ? "" : " · invalid"}`;
-    }
-  }
-  const os = $("wm-options-summary");
-  if (os) {
-    try {
-      const opts = readOptionsFrom("setup");
-      const on = Object.keys(opts).filter((k) => opts[k] === true).length;
-      const total = OPTION_DEFS.filter((d) => d.type === "bool").length;
-      os.textContent = `${on} of ${total} enabled`;
-    } catch (e) { os.textContent = "—"; }
-  }
-}
+function renderNewMatchSummary() { if ($("new-match-wizard")) renderWorkWizard(); }
 function syncWorkGameMode() {
   const isHumanW = sideKind.white === "human", isHumanB = sideKind.black === "human";
   const val = isHumanW && isHumanB ? "human_vs_human" : (isHumanW || isHumanB ? "human_vs_ai" : "ai_vs_ai");
-  const radios = [...document.querySelectorAll('input[name="setup-game-mode"]')];
+  const radios = [...document.querySelectorAll('input[name="wizard-match-type"]')];
   radios.forEach((r) => { r.checked = r.value === val; });
   const hint = $("setup-mode-hint");
   if (hint) {
@@ -1724,7 +1728,7 @@ async function showWorkPage(name) {
     if (name === "context") { contextOpen = true; renderContextInspector(); }
     if (name === "provider-health") loadProviderHealth();
   }
-  if (name === "new-match") renderNewMatchSummary();
+  renderWorkWizard();
   if (name === "providers") { renderProvidersWork(); loadProviderHealth(); }
   if (name === "history") { closeHistoryDetail(); loadHistoryView(); }
   if (name === "analytics") renderWorkAnalytics();
@@ -1793,6 +1797,16 @@ function bindWorkShell() {
   document.querySelectorAll("[data-monitor-tab]").forEach((btn) => {
     btn.addEventListener("click", () => selectWorkMonitor(btn.dataset.monitorTab, false));
   });
+  const setMode = (mode) => {
+    if (mode === "ai_vs_ai") { setKind("white", "ai"); setKind("black", "ai"); }
+    else if (mode === "human_white") { setKind("white", "human"); setKind("black", "ai"); }
+    else if (mode === "human_black") { setKind("white", "ai"); setKind("black", "human"); }
+    syncWorkGameMode(); saveWorkDraft();
+    navigateWork("new-match");
+    workWizard.step = 1; renderWorkWizard();
+  };
+  const hBtn = $("arena-human-ai"); if (hBtn) hBtn.addEventListener("click", () => { if (state && state.state !== "idle" && !window.confirm("Start setting up a new match? The current match stays until you press Start Game.")) return; setMode("human_white"); });
+  const aBtn = $("arena-ai-vs-ai"); if (aBtn) aBtn.addEventListener("click", () => { if (state && state.state !== "idle" && !window.confirm("Start setting up a new match? The current match stays until you press Start Game.")) return; setMode("ai_vs_ai"); });
   const whRefresh = $("wh-refresh");
   if (whRefresh) whRefresh.addEventListener("click", loadProviderHealth);
   const clearMem = $("settings-clear-memory");
@@ -2148,6 +2162,458 @@ function renderHistoryDetail() {
     detail.appendChild(memEl("div", "memory-section-title", "PGN"));
     detail.appendChild(memEl("pre", "memory-pgn", rec.pgn));
   }
+}
+
+// ---------------------------------------------- guided New Match wizard + sound
+const WORK_WIZARD_KEY = "chessArenaWorkWizardDraftV1";
+const WORK_START_FEN = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0 1";
+let workWizard = { step: 1, ack: { white: false, black: false }, checks: { white: null, black: null } };
+let workWizardRestored = false;
+let soundPrefs = { enabled: false, volume: 0.7, moves: true, events: true, ui: true };
+let workAudioCtx = null;
+const workSoundLastAt = {};
+function loadWorkSoundPrefs() {
+  try {
+    const raw = localStorage.getItem("chessArenaSoundV1");
+    if (raw) {
+      const d = JSON.parse(raw);
+      if (d && typeof d === "object") {
+        soundPrefs.enabled = d.enabled !== false;
+        soundPrefs.volume = Math.max(0, Math.min(1, Number(d.volume) || 0.7));
+        soundPrefs.moves = d.moves !== false; soundPrefs.events = d.events !== false; soundPrefs.ui = d.ui !== false;
+      }
+    }
+  } catch {}
+}
+function saveWorkSoundPrefs() { try { localStorage.setItem("chessArenaSoundV1", JSON.stringify(soundPrefs)); } catch {} }
+function workSoundCtx() {
+  if (workAudioCtx) return workAudioCtx;
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  try { workAudioCtx = new Ctx(); } catch { return null; }
+  return workAudioCtx;
+}
+function workSoundTone(ctx, freq, dur, type, gain, delay, slideTo) {
+  const t0 = ctx.currentTime + (delay || 0);
+  const osc = ctx.createOscillator(), g = ctx.createGain();
+  osc.type = type || "sine"; osc.frequency.setValueAtTime(freq, t0);
+  if (slideTo) osc.frequency.exponentialRampToValueAtTime(Math.max(30, slideTo), t0 + dur);
+  g.gain.setValueAtTime(0.0001, t0);
+  g.gain.exponentialRampToValueAtTime(Math.max(0.0002, gain * (soundPrefs.volume || 0.7) * 0.11), t0 + 0.008);
+  g.gain.exponentialRampToValueAtTime(0.0001, t0 + dur);
+  osc.connect(g); g.connect(ctx.destination); osc.start(t0); osc.stop(t0 + dur + 0.03);
+}
+function soundPlay(name) {
+  if (!soundPrefs.enabled) return;
+  const map = {
+    move: ["moves", [[190, .07, "sine", .8, 0, 140]]],
+    capture: ["moves", [[130, .11, "triangle", 1, 0, 85], [300, .045, "square", .25, .005, 190]]],
+    castle: ["moves", [[195, .055, "sine", .75, 0, 160], [195, .055, "sine", .75, .085, 160]]],
+    promotion: ["moves", [[523, .09, "triangle", .7, 0], [659, .09, "triangle", .7, .08], [784, .14, "triangle", .8, .16]]],
+    check: ["events", [[740, .08, "sine", .7, 0], [988, .13, "sine", .75, .085]]],
+    checkmate: ["events", [[523, .12, "triangle", .8, 0], [659, .12, "triangle", .8, .11], [784, .12, "triangle", .8, .22], [1047, .22, "triangle", .9, .33]]],
+    game_start: ["events", [[392, .1, "sine", .7, 0], [523, .12, "sine", .75, .1], [659, .16, "sine", .8, .2]]],
+    game_end: ["events", [[523, .12, "triangle", .75, 0], [659, .12, "triangle", .75, .1], [784, .22, "triangle", .85, .2]]],
+    win: ["events", [[523, .1, "triangle", .75, 0], [659, .1, "triangle", .75, .09], [784, .12, "triangle", .8, .18], [1047, .24, "triangle", .9, .28]]],
+    lose: ["events", [[392, .14, "sine", .7, 0], [330, .16, "sine", .7, .13], [262, .24, "sine", .75, .27]]],
+    draw: ["events", [[440, .12, "sine", .65, 0], [440, .16, "sine", .65, .13]]],
+    nav: ["ui", [[420, .035, "sine", .35, 0, 390]]],
+    ui_click: ["ui", [[310, .03, "sine", .25, 0, 280]]],
+    provider: ["ui", [[400, .055, "triangle", .4, 0, 460]]],
+    model: ["ui", [[520, .055, "sine", .4, 0, 560]]],
+    reasoning: ["ui", [[500, .06, "triangle", .4, 0, 540]]],
+    connect_ok: ["ui", [[523, .07, "sine", .55, 0], [784, .12, "sine", .6, .07]]],
+    connect_fail: ["ui", [[220, .09, "triangle", .55, 0, 180], [180, .14, "triangle", .55, .08, 150]]],
+    notify: ["ui", [[660, .045, "sine", .35, 0, 640]]],
+  };
+  const def = map[name] || map.ui_click;
+  if (def[0] === "moves" && !soundPrefs.moves) return;
+  if (def[0] === "events" && !soundPrefs.events) return;
+  if (def[0] === "ui" && !soundPrefs.ui) return;
+  const now = Date.now();
+  if (workSoundLastAt[name] && now - workSoundLastAt[name] < 30) return;
+  workSoundLastAt[name] = now;
+  try {
+    const ctx = workSoundCtx(); if (!ctx) return;
+    if (ctx.state === "suspended") ctx.resume().catch(() => {});
+    for (const t of def[1]) workSoundTone(ctx, t[0], t[1], t[2], t[3], t[4] || 0, t[5]);
+  } catch {}
+}
+function playTone(freq, dur = 0.09, kind = "sine", gainValue = 0.05) {
+  // Compatibility shim for existing event handlers; maps old calls to the sound system.
+  if (freq <= 200) soundPlay("connect_fail");
+  else if (freq >= 600) soundPlay("move");
+  else soundPlay("notify");
+}
+function bindWorkSoundUI() {
+  loadWorkSoundPrefs();
+  const opts = (state && state.options) || localOptions || {};
+  if (typeof opts.sound === "boolean") soundPrefs.enabled = opts.sound;
+  const sync = () => {
+    const en = $("sound-enabled"), vol = $("sound-volume");
+    if (en) en.checked = !!soundPrefs.enabled;
+    if (vol) vol.value = String(Math.round((soundPrefs.volume || 0.7) * 100));
+    const set = (id, v) => { const el = $(id); if (el) el.checked = !!v; };
+    set("sound-cat-moves", soundPrefs.moves); set("sound-cat-events", soundPrefs.events); set("sound-cat-ui", soundPrefs.ui);
+    document.querySelectorAll('[data-option-key="sound"]').forEach((cb) => { cb.checked = !!soundPrefs.enabled; });
+  };
+  window.__workSoundSync = sync;
+  sync();
+  const en = $("sound-enabled");
+  if (en) en.addEventListener("change", () => {
+    soundPrefs.enabled = en.checked; saveWorkSoundPrefs();
+    localOptions = { ...localOptions, sound: en.checked };
+    saveOptions(localOptions);
+    document.body.classList.toggle("sound-on", en.checked);
+    sync();
+  });
+  document.querySelectorAll('[data-option-key="sound"]').forEach((cb) => cb.addEventListener("change", () => {
+    soundPrefs.enabled = cb.checked; saveWorkSoundPrefs(); sync();
+  }));
+  const vol = $("sound-volume");
+  if (vol) vol.addEventListener("input", () => { soundPrefs.volume = Math.max(0, Math.min(1, Number(vol.value) / 100)); saveWorkSoundPrefs(); });
+  const wire = (id, k) => { const el = $(id); if (el) el.addEventListener("change", () => { soundPrefs[k] = el.checked; saveWorkSoundPrefs(); }); };
+  wire("sound-cat-moves", "moves"); wire("sound-cat-events", "events"); wire("sound-cat-ui", "ui");
+  const pv = (id, n) => { const el = $(id); if (el) el.addEventListener("click", () => { if (!soundPrefs.enabled) { toast("Enable sound first to preview sounds.", ""); return; } soundPlay(n); }); };
+  pv("sound-preview-move", "move"); pv("sound-preview-capture", "capture"); pv("sound-preview-end", "win");
+  document.addEventListener("pointerdown", () => { try { const c = workSoundCtx(); if (c && c.state === "suspended") c.resume().catch(() => {}); } catch {} }, { passive: true });
+  document.addEventListener("click", (ev) => {
+    const nav = ev.target.closest && ev.target.closest(".nav-item[data-nav]");
+    if (nav) { soundPlay("nav"); return; }
+    const btn = ev.target.closest && ev.target.closest(".btn,.mode-card,.mtab,.tab-btn,.seg-btn");
+    if (btn && !btn.disabled) soundPlay("ui_click");
+  });
+}
+function workWizardAiSides() { return ["white", "black"].filter((s) => sideKind[s] === "ai"); }
+function workWizardCheck(side) {
+  if (!workWizard.checks[side]) workWizard.checks[side] = { endpoint: null, auth: null, models: null, model: "", inference: null, streaming: null, inferenceModel: "", error: "", discoveredModels: [] };
+  return workWizard.checks[side];
+}
+function invalidateWorkCheck(side, keepDiscovered) {
+  const old = workWizard.checks[side];
+  workWizard.checks[side] = { endpoint: null, auth: null, models: null, model: "", inference: null, streaming: null, inferenceModel: "", error: "", discoveredModels: keepDiscovered && old ? old.discoveredModels || [] : [] };
+  workWizard.ack[side] = false;
+}
+function workWizardVerified(side) {
+  if (sideKind[side] !== "ai") return true;
+  const e = els[side], model = (e && e.model ? e.model.value : "").trim();
+  const chk = workWizard.checks[side];
+  return !!(chk && model && chk.model === model && chk.inferenceModel === model && chk.inference === "ok");
+}
+function workWizardStepError(step) {
+  if (step === 1) return (sideKind.white === "human" && sideKind.black === "human") ? "Choose at least one AI player." : "";
+  if (step === 2) {
+    const sides = workWizardAiSides();
+    if (!sides.length) return "Choose at least one AI player.";
+    for (const side of sides) {
+      const e = els[side];
+      const prov = e.provider.value, base = e.base.value.trim(), model = e.model.value.trim(), key = e.key.value.trim();
+      if (!prov) return `${cap(side)}: choose a provider.`;
+      if ((prov === "colab" || prov === "custom") && !base) return `${cap(side)}: enter the ${prov === "colab" ? "Colab tunnel URL" : "base URL"}.`;
+      if (base && !/^https?:\/\//i.test(base)) return `${cap(side)}: Base URL must start with http:// or https://.`;
+      if ((prov === "tokenharbor" || prov === "openrouter") && !key && !(e.envHint && /available/i.test(e.envHint.textContent || ""))) return `${cap(side)}: enter the API key (or configure the server env key).`;
+      if (prov !== "colab" && !model) return `${cap(side)}: discover/select a model.`;
+      if (!workWizardVerified(side) && !workWizard.ack[side]) return `${cap(side)}: run “Connect & discover models” and verify inference, or tick the acknowledgement to continue unverified.`;
+    }
+    return "";
+  }
+  if (step === 3) {
+    for (const side of workWizardAiSides()) {
+      const opts = els[side] && els[side].effort ? [...els[side].effort.options].map((o) => o.value) : ["auto"];
+      if (!opts.includes(els[side].effort.value || "auto")) return `${cap(side)}: choose a supported reasoning level.`;
+    }
+    return "";
+  }
+  if (step === 4) { const v = setupClock.update(); return v.valid ? "" : v.message; }
+  if (step === 5) return "";
+  if (step === 6) { for (let s = 1; s <= 5; s++) { const e = workWizardStepError(s); if (e) return e; } return ""; }
+  return "";
+}
+function workWizChip(label, state, detail) {
+  const cls = state === "ok" ? "ok" : state === "fail" ? "fail" : state ? "warn" : "pending";
+  const icon = cls === "ok" ? "✓" : cls === "fail" ? "✕" : cls === "warn" ? "!" : "…";
+  return `<span class="health-chip ${cls}"><b>${icon}</b> ${escapeHtmlText(label)}${detail ? ` <em>${escapeHtmlText(detail)}</em>` : ""}</span>`;
+}
+function mountWorkPlayers(where) {
+  const grid = $("work-players-grid"); if (!grid) return;
+  const target = where === "wizard" ? $("wizard-providers-mount") : $("ai-players-mount");
+  if (target && grid.parentElement !== target) target.appendChild(grid);
+}
+function mountWorkExtras() {
+  const onPage = currentWorkPage === "new-match";
+  const step = onPage ? workWizard.step : 0;
+  const clockPanel = $("match-rules-clock-panel");
+  if (clockPanel) {
+    if (!clockPanel._home) clockPanel._home = clockPanel.parentElement;
+    const target = step === 4 ? $("wizard-clock-mount") : clockPanel._home;
+    if (target && clockPanel.parentElement !== target) target.appendChild(clockPanel);
+  }
+  const optPanel = $("options-setup");
+  if (optPanel) {
+    if (!optPanel._home) optPanel._home = optPanel.parentElement;
+    const target = step === 5 ? $("wizard-features-mount") : optPanel._home;
+    if (target && optPanel.parentElement !== target) target.appendChild(optPanel);
+  }
+  for (const side of ["white", "black"]) {
+    const e = els[side], panel = e && e.panel ? e.panel.querySelector("details.advanced") : null;
+    if (!panel) continue;
+    if (!panel._home) panel._home = panel.parentElement;
+    const target = step === 3 && sideKind[side] === "ai" ? $("wiz-adv-" + side) : panel._home;
+    if (target && panel.parentElement !== target) target.appendChild(panel);
+  }
+}
+function renderWorkWizard() {
+  const wiz = $("new-match-wizard"); if (!wiz) return;
+  const onPage = currentWorkPage === "new-match";
+  mountWorkPlayers(onPage ? "wizard" : "ai-players");
+  const step = Math.min(6, Math.max(1, Number(workWizard.step) || 1));
+  workWizard.step = step;
+  const lbl = $("wizard-step-label"); if (lbl) lbl.textContent = `Step ${step} of 6`;
+  document.querySelectorAll("[data-wizard-indicator]").forEach((li) => {
+    const n = Number(li.dataset.wizardIndicator);
+    li.classList.toggle("current", n === step); li.classList.toggle("done", n < step);
+  });
+  document.querySelectorAll("[data-wizard-panel]").forEach((p) => { p.hidden = Number(p.dataset.wizardPanel) !== step; });
+  const isHumanW = sideKind.white === "human", isHumanB = sideKind.black === "human";
+  const mode = isHumanW ? "human_white" : (isHumanB ? "human_black" : "ai_vs_ai");
+  document.querySelectorAll('input[name="wizard-match-type"]').forEach((r) => { r.checked = r.value === mode; });
+  document.querySelectorAll('[data-wizard-panel="1"] .mode-card').forEach((c) => c.classList.toggle("selected", !!c.querySelector("input:checked")));
+  const sides = workWizardAiSides();
+  for (const side of ["white", "black"]) {
+    const isAi = sideKind[side] === "ai";
+    const card = els[side] && els[side].panel;
+    if (card) card.hidden = onPage ? !isAi : false;
+    const vc = $("wiz-verify-" + side), vs = $("wiz-skip-" + side);
+    const rc = $("wiz-reasoning-" + side), rs = $("wiz-reasoning-skip-" + side);
+    if (vc) {
+      if (!isAi) { vc.hidden = true; vc.innerHTML = ""; if (vs) vs.hidden = false; }
+      else {
+        if (vs) vs.hidden = true; vc.hidden = false;
+        const chk = workWizardCheck(side), e = els[side];
+        const verified = workWizardVerified(side), model = (e.model.value || "").trim();
+        const statusCls = verified ? "success" : chk.inference === "fail" ? "danger" : "warning";
+        const statusTxt = verified ? "Verified" : chk.inference === "fail" ? "Verification failed" : chk.error ? "Connection issue" : "Not verified";
+        const models = chk.discoveredModels || [];
+        let html = `<h3>${cap(side)} AI <span class="badge ${statusCls}">${statusTxt}</span></h3><div class="wiz-chips">`;
+        html += workWizChip("Endpoint reachable", chk.endpoint === "ok" ? "ok" : chk.endpoint === "fail" ? "fail" : null);
+        html += workWizChip("Authentication successful", chk.auth === "ok" ? "ok" : chk.auth === "fail" ? "fail" : null);
+        html += workWizChip("Models discovered", chk.models ? "ok" : chk.models === 0 ? "fail" : null, chk.models ? String(chk.models) : "");
+        html += workWizChip("Model selected", model ? "ok" : "fail", model || "none");
+        html += workWizChip("Inference verified", chk.inference === "ok" ? "ok" : chk.inference === "fail" ? "fail" : null);
+        html += workWizChip("Streaming verified", chk.streaming === "ok" ? "ok" : chk.streaming === "warn" ? "warn" : chk.streaming === "fail" ? "fail" : null);
+        html += `</div><div class="links"><button type="button" class="btn btn-primary btn-sm" data-wiz-connect="${side}">Connect &amp; discover models</button></div>`;
+        if (models.length) {
+          html += `<label class="field" style="margin-top:8px"><span>Discovered models</span><select data-wiz-model="${side}">`;
+          let found = false;
+          for (const m of models) { const id = typeof m === "string" ? m : (m.id || m.name || ""); if (!id) continue; if (id === model) found = true; html += `<option value="${escapeHtmlText(id)}"${id === model ? " selected" : ""}>${escapeHtmlText(id)}</option>`; }
+          if (model && !found) html += `<option value="${escapeHtmlText(model)}" selected>${escapeHtmlText(model)}</option>`;
+          html += `</select></label>`;
+        }
+        if (chk.error) html += `<div class="health-note" style="color:var(--danger-text);margin-top:6px">${escapeHtmlText(chk.error)}</div>`;
+        if (!verified) html += `<label class="feat" style="margin-top:8px"><input type="checkbox" data-wiz-ack="${side}"${workWizard.ack[side] ? " checked" : ""}><span>I understand inference is not verified this session — continue anyway (not recommended).</span></label>`;
+        vc.innerHTML = html;
+      }
+    }
+    if (rc) {
+      if (!isAi) { rc.hidden = true; rc.innerHTML = ""; if (rs) rs.hidden = false; }
+      else {
+        if (rs) rs.hidden = true; rc.hidden = false;
+        const e = els[side];
+        const opts = [...e.effort.options].map((o) => ({ v: o.value, t: o.textContent }));
+        let html = `<h3>${cap(side)} AI <span class="badge accent">${escapeHtmlText(provMeta.get(e.provider.value)?.label || e.provider.value)} · ${escapeHtmlText(e.model.value || "no model")}</span></h3>`;
+        html += `<label class="field"><span>Reasoning effort</span><select data-wiz-effort="${side}">`;
+        for (const o of opts) html += `<option value="${escapeHtmlText(o.v)}"${e.effort.value === o.v ? " selected" : ""}>${escapeHtmlText(o.t)}</option>`;
+        html += `</select></label><div class="hint small" style="margin:6px 0">${escapeHtmlText(e.capNote.textContent || "Detected reasoning capabilities appear after Connect & discover models; advanced overrides are below.")}</div><div id="wiz-adv-${side}"></div>`;
+        rc.innerHTML = html;
+      }
+    }
+  }
+  const grid = $("wizard-verify-grid"); if (grid) grid.style.gridTemplateColumns = sides.length === 1 ? "1fr" : "";
+  const badge = $("wizard-config-state");
+  if (badge) {
+    const err = workWizardStepError(6);
+    const allV = sides.length > 0 && sides.every((s) => workWizardVerified(s));
+    if (allV && !err) { badge.textContent = "Verified configuration"; badge.className = "badge success"; }
+    else if (workWizardRestored) { badge.textContent = "Saved configuration loaded"; badge.className = "badge warning"; }
+    else if (err) { badge.textContent = "Incomplete configuration"; badge.className = "badge warning"; }
+    else { badge.textContent = "New configuration"; badge.className = "badge"; }
+  }
+  const sb = $("wizard-saved-box"); if (sb) sb.hidden = !(workWizardRestored && ((els.white && els.white.model.value) || (els.black && els.black.model.value)));
+  if (onPage) {
+    mountWorkExtras();
+    // review
+    const labelsMode = { ai_vs_ai: "AI vs AI", human_white: "Human vs AI — you play White", human_black: "Human vs AI — you play Black" };
+    const labelsClock = { 1: "Unlimited", 2: "Move clock", 3: "Match clock", 4: "Full timer" };
+    const clock = setupClock ? setupClock.update() : { mode: 1, total_limit: null, move_limit: null };
+    for (const side of ["white", "black"]) {
+      const card = $("wiz-review-" + side); if (!card) continue;
+      const isAi = sideKind[side] === "ai", e = els[side], chk = workWizard.checks[side] || {};
+      let html = `<h3>${cap(side)} player <button type="button" class="btn btn-ghost btn-sm" data-wizard-edit="2">Edit</button></h3><dl class="wiz-kv">`;
+      html += `<dt>Player type</dt><dd>${isAi ? "AI model" : "Human"}</dd>`;
+      if (isAi) {
+        const meta = provMeta.get(e.provider.value) || {};
+        html += `<dt>Provider</dt><dd>${escapeHtmlText(meta.label || e.provider.value)}</dd><dt>Model</dt><dd>${escapeHtmlText(e.model.value || "—")}</dd>`;
+        html += `<dt>Endpoint</dt><dd>${escapeHtmlText(e.base.value || meta.default_base_url || "—")}</dd>`;
+        html += `<dt>Connection</dt><dd>${chk.endpoint === "ok" && chk.auth === "ok" ? "Reachable &amp; authenticated" : chk.error ? "Error: " + escapeHtmlText(chk.error) : "Not tested"}</dd>`;
+        html += `<dt>Inference</dt><dd>${workWizardVerified(side) ? "Verified" : workWizard.ack[side] ? "Unverified — acknowledged" : "Not verified"}</dd>`;
+        html += `<dt>Reasoning</dt><dd>${escapeHtmlText(levelLabel(e.effort.value || "auto"))}</dd>`;
+      } else html += `<dt>Board</dt><dd>You play ${cap(side)} directly on the board.</dd>`;
+      html += `</dl>`;
+      card.innerHTML = html;
+    }
+    const match = $("wiz-review-match");
+    if (match) {
+      const err = workWizardStepError(6);
+      const opts = readOptionsFrom("setup");
+      const enabled = OPTION_DEFS.filter((d) => d.type === "bool" && opts[d.key]).map((d) => d.label);
+      let html = `<div class="panel-title" style="margin-bottom:8px">Match summary <span class="links" style="margin:0"><button type="button" class="btn btn-ghost btn-sm" data-wizard-edit="1">Edit mode</button><button type="button" class="btn btn-ghost btn-sm" data-wizard-edit="4">Edit clocks</button><button type="button" class="btn btn-ghost btn-sm" data-wizard-edit="5">Edit features</button></span></div><dl class="wiz-kv">`;
+      html += `<dt>Mode</dt><dd>${escapeHtmlText(labelsMode[mode])}</dd>`;
+      html += `<dt>Time control</dt><dd>${escapeHtmlText(labelsClock[clock.mode] || "Unlimited")} · Total ${clock.total_limit === null ? "∞" : escapeHtmlText(fmtDuration(clock.total_limit))} · Move ${clock.move_limit === null ? "∞" : escapeHtmlText(fmtDuration(clock.move_limit))}</dd>`;
+      html += `<dt>Features</dt><dd>${escapeHtmlText(enabled.join(" · ") || "All optional features disabled")}</dd>`;
+      html += `<dt>Memory</dt><dd>${escapeHtmlText(String(opts.memory_scope || "shared"))} · budget ${escapeHtmlText(String(opts.memory_budget_chars))} chars</dd></dl>`;
+      if (err) html += `<div class="warn-list" style="margin-top:8px"><div class="warn-item">${escapeHtmlText(err)}</div></div>`;
+      match.innerHTML = html;
+    }
+  } else mountWorkExtras();
+  const bothAi = sideKind.white === "ai" && sideKind.black === "ai";
+  const cw = $("wiz-copy-white"), cb = $("wiz-copy-black");
+  if (cw) cw.hidden = !bothAi; if (cb) cb.hidden = !bothAi;
+  const back = $("wizard-back"), next = $("wizard-next"), start = $("btn-start");
+  if (back) back.disabled = step === 1;
+  if (next) next.hidden = step === 6;
+  if (start) { start.hidden = step !== 6; const e = workWizardStepError(6); start.disabled = !!e; start.title = e || ""; }
+  const errEl = $("wizard-error"); if (errEl && step !== 6) errEl.textContent = "";
+}
+function workWizardGoStep(n) {
+  workWizard.step = Math.min(6, Math.max(1, Number(n) || 1));
+  saveWorkDraft();
+  const err = $("wizard-error"); if (err) err.textContent = "";
+  renderWorkWizard();
+  const top = $("wizard-card"); if (top && top.scrollIntoView) top.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+function saveWorkDraft() {
+  try {
+    const data = { step: workWizard.step, white: null, black: null };
+    for (const side of ["white", "black"]) {
+      const e = els[side]; if (!e) continue;
+      data[side] = {
+        kind: sideKind[side], provider: e.provider.value, base: e.base.value, model: e.model.value, effort: e.effort.value,
+        temp: e.temp.value, maxtok: e.maxtok.value, manual: e.manual.value, manualParam: e.manualParam.value,
+        stream: e.stream ? e.stream.checked : true, genTimeout: e.genTimeout ? e.genTimeout.value : "",
+        connectTimeout: e.connectTimeout ? e.connectTimeout.value : "", headerTimeout: e.headerTimeout ? e.headerTimeout.value : "",
+        firstTokenTimeout: e.firstTokenTimeout ? e.firstTokenTimeout.value : "", idleTimeout: e.idleTimeout ? e.idleTimeout.value : "",
+      };
+    }
+    if (setupClock) { const raw = setupClock.readRaw(); data.clock = raw; }
+    data.options = readOptionsFrom("setup");
+    localStorage.setItem(WORK_WIZARD_KEY, JSON.stringify(data));
+  } catch {}
+}
+function loadWorkDraft() {
+  try {
+    const raw = localStorage.getItem(WORK_WIZARD_KEY); if (!raw) return;
+    const data = JSON.parse(raw); if (!data || typeof data !== "object") return;
+    for (const side of ["white", "black"]) {
+      const d = data[side]; if (!d || !els[side]) continue;
+      const e = els[side];
+      if (d.provider && [...e.provider.options].some((o) => o.value === d.provider)) { e.provider.value = d.provider; applyProvider(side); }
+      if (typeof d.base === "string") { e.base.value = d.base; }
+      if (typeof d.model === "string") e.model.value = d.model;
+      if (typeof d.temp === "string") e.temp.value = d.temp;
+      if (typeof d.maxtok === "string") e.maxtok.value = d.maxtok;
+      if (typeof d.manual === "string") e.manual.value = d.manual;
+      if (typeof d.manualParam === "string") e.manualParam.value = d.manualParam;
+      if (e.stream && typeof d.stream === "boolean") e.stream.checked = d.stream;
+      for (const k of ["genTimeout", "connectTimeout", "headerTimeout", "firstTokenTimeout", "idleTimeout"]) if (e[k] && typeof d[k] === "string") e[k].value = d[k];
+      if (d.kind === "human" || d.kind === "ai") setKind(side, d.kind);
+      if (typeof d.effort === "string" && e.effort) {
+        if (![...e.effort.options].some((o) => o.value === d.effort)) { const o = document.createElement("option"); o.value = d.effort; o.textContent = levelLabel(d.effort); e.effort.appendChild(o); }
+        e.effort.value = d.effort;
+      }
+    }
+    if (data.clock && setupClock) {
+      const r = document.querySelector(`input[name="clock-mode"][value="${Number(data.clock.mode) || 1}"]`); if (r) r.checked = true;
+      if (document.getElementById("total-value")) { document.getElementById("total-value").value = data.clock.totalValue; document.getElementById("total-unit").value = String(data.clock.totalUnit); document.getElementById("move-value").value = data.clock.moveValue; document.getElementById("move-unit").value = String(data.clock.moveUnit); }
+      setupClock.update();
+    }
+    if (data.options && typeof data.options === "object") writeOptionsTo("setup", { ...readOptionsFrom("setup"), ...data.options });
+    if (Number.isInteger(Number(data.step))) workWizard.step = Math.min(6, Math.max(1, Number(data.step)));
+    workWizardRestored = true;
+    syncWorkGameMode();
+    writeOptionsTo("settings", readOptionsFrom("setup"));
+  } catch {}
+}
+function copyWorkConfig(from, to) {
+  if (sideKind[from] !== "ai" || sideKind[to] !== "ai") return;
+  const a = els[from], b = els[to], sameProvider = a.provider.value === b.provider.value;
+  b.provider.value = a.provider.value; applyProvider(to);
+  b.base.value = a.base.value; b.model.value = a.model.value; b.effort.value = a.effort.value;
+  b.temp.value = a.temp.value; b.maxtok.value = a.maxtok.value; b.manual.value = a.manual.value; b.manualParam.value = a.manualParam.value;
+  if (b.stream) b.stream.checked = a.stream.checked;
+  for (const k of ["genTimeout", "connectTimeout", "headerTimeout", "firstTokenTimeout", "idleTimeout"]) if (a[k] && b[k]) b[k].value = a[k].value;
+  b.key.value = sameProvider ? a.key.value : "";
+  invalidateWorkCheck(to, false);
+  if (sameProvider) workWizardCheck(to).discoveredModels = (workWizard.checks[from] && workWizard.checks[from].discoveredModels) || [];
+  saveWorkDraft(); renderWorkWizard();
+  toast(`${cap(from)} configuration copied to ${cap(to)} (API key ${sameProvider ? "copied in memory only" : "cleared — different provider"}).`, "ok");
+}
+function bindWorkWizardUI() {
+  document.querySelectorAll('input[name="wizard-match-type"]').forEach((r) => r.addEventListener("change", () => {
+    if (!r.checked) return;
+    if (r.value === "ai_vs_ai") { setKind("white", "ai"); setKind("black", "ai"); }
+    else if (r.value === "human_white") { setKind("white", "human"); setKind("black", "ai"); }
+    else if (r.value === "human_black") { setKind("white", "ai"); setKind("black", "human"); }
+    syncWorkGameMode(); saveWorkDraft(); renderWorkWizard();
+  }));
+  const back = $("wizard-back"), next = $("wizard-next");
+  if (back) back.addEventListener("click", () => { if (workWizard.step > 1) workWizardGoStep(workWizard.step - 1); });
+  if (next) next.addEventListener("click", () => {
+    const err = workWizardStepError(workWizard.step);
+    const el = $("wizard-error"); if (err) { if (el) el.textContent = err; return; }
+    workWizardGoStep(workWizard.step + 1);
+  });
+  const reset = $("wizard-reset");
+  if (reset) reset.addEventListener("click", () => {
+    if (!window.confirm("Reset wizard selections? Saved match memory is kept.")) return;
+    try { localStorage.removeItem(WORK_WIZARD_KEY); } catch {}
+    workWizard = { step: 1, ack: { white: false, black: false }, checks: { white: null, black: null } };
+    workWizardRestored = false;
+    const def = defaultOptions(); writeOptionsTo("setup", def); writeOptionsTo("settings", def);
+    setKind("white", "ai"); setKind("black", "ai");
+    syncWorkGameMode(); renderWorkWizard();
+  });
+  const resume = $("wizard-resume-saved");
+  if (resume) resume.addEventListener("click", () => {
+    const err = workWizardStepError(6);
+    if (err) { toast("Saved setup still needs attention: " + err, "error", 5000); workWizardGoStep(2); }
+    else workWizardGoStep(6);
+  });
+  const vg = $("wizard-verify-grid");
+  if (vg) {
+    vg.addEventListener("click", (ev) => {
+      const btn = ev.target.closest("[data-wiz-connect]"); if (!btn || btn.disabled) return;
+      const side = btn.dataset.wizConnect; btn.disabled = true; btn.textContent = "Connecting…";
+      testConnection(side, { verifyInference: true });
+    });
+    vg.addEventListener("change", (ev) => {
+      const ack = ev.target.closest("[data-wiz-ack]");
+      if (ack) { workWizard.ack[ack.dataset.wizAck] = ack.checked; renderWorkWizard(); return; }
+      const sel = ev.target.closest("[data-wiz-model]");
+      if (sel) { const side = sel.dataset.wizModel; els[side].model.value = sel.value; invalidateWorkCheck(side, true); soundPlay("model"); saveWorkDraft(); renderWorkWizard(); }
+    });
+  }
+  const cw = $("wiz-copy-white"), cb = $("wiz-copy-black");
+  if (cw) cw.addEventListener("click", () => copyWorkConfig("white", "black"));
+  if (cb) cb.addEventListener("click", () => copyWorkConfig("black", "white"));
+  const reas = document.querySelector('[data-wizard-panel="3"]');
+  if (reas) reas.addEventListener("change", (ev) => {
+    const sel = ev.target.closest("[data-wiz-effort]"); if (!sel) return;
+    const side = sel.dataset.wizEffort; els[side].effort.value = sel.value; soundPlay("reasoning"); saveWorkDraft(); renderWorkWizard();
+  });
+  const review = $("wizard-review-grid"), reviewMatch = $("wiz-review-match");
+  [review, reviewMatch].forEach((el) => { if (el) el.addEventListener("click", (ev) => { const b = ev.target.closest("[data-wizard-edit]"); if (b) workWizardGoStep(Number(b.dataset.wizardEdit)); }); });
+  const start = $("btn-start");
+  if (start) start.addEventListener("click", () => { const err = workWizardStepError(6); if (err) { const el = $("wizard-error"); if (el) el.textContent = err; } }, true);
 }
 
 function renderStatusPanel() {
@@ -2535,29 +3001,7 @@ function soundIsOn() {
   return Boolean(opts.sound);
 }
 
-function playTone(freq, dur = 0.09, kind = "sine", gainValue = 0.05) {
-  if (!soundIsOn()) return;
-  try {
-    const Ctx = window.AudioContext || window.webkitAudioContext;
-    if (!Ctx) return;
-    if (!audioCtx) audioCtx = new Ctx();
-    if (audioCtx.state === "suspended") audioCtx.resume().catch(() => {});
-    const osc = audioCtx.createOscillator();
-    const gain = audioCtx.createGain();
-    osc.type = kind;
-    osc.frequency.value = freq;
-    gain.gain.value = gainValue;
-    osc.connect(gain);
-    gain.connect(audioCtx.destination);
-    const now = audioCtx.currentTime;
-    gain.gain.setValueAtTime(gainValue, now);
-    gain.gain.exponentialRampToValueAtTime(0.0001, now + dur);
-    osc.start(now);
-    osc.stop(now + dur + 0.02);
-  } catch {
-    /* audio is best-effort */
-  }
-}
+
 
 async function sendHumanChat() {
   if (!state) return;
@@ -2977,6 +3421,26 @@ function setState(newState) {
     showSetup();
     return;
   }
+  if (prev && prev.match_id === state.match_id) {
+    const ph = (prev.history || []).length, sh = (state.history || []).length;
+    if (sh === ph + 1) {
+      const rec = state.history[sh - 1] || {};
+      const key = state.match_id + ":" + sh;
+      if (key !== lastMoveSoundKey) {
+        lastMoveSoundKey = key;
+        const san = rec.san || "";
+        if (state.state === "finished") soundPlay("game_end");
+        else if (state.in_check) soundPlay("check");
+        else if (san.includes("=")) soundPlay("promotion");
+        else if (san.startsWith("O-O")) soundPlay("castle");
+        else soundPlay(rec.captured ? "capture" : "move");
+      }
+    }
+    if (state.state === "finished" && state.result) {
+      const ek = state.match_id + ":end";
+      if (ek !== lastEndSoundKey) { lastEndSoundKey = ek; soundPlay("game_end"); }
+    }
+  }
   const matchChanged = !prev || prev.match_id !== state.match_id;
   if (state.options) applyLocalOptions(state.options);
   if (matchChanged) {
@@ -2991,7 +3455,7 @@ function setState(newState) {
   } else if (state.activity && (!currentActivity || (state.activity.updated_at || 0) >= (currentActivity.updated_at || 0))) {
     currentActivity = state.activity;
   }
-  if (currentWorkPage === null || currentWorkPage === "new-match") showWorkPage("arena");
+  if (currentWorkPage === null) showWorkPage("arena");
   else if (currentWorkPage === "arena") {
     const mon = $("arena-monitor");
     if (mon && mon.hidden) showWorkPage("arena");
@@ -3245,7 +3709,6 @@ function handleEvent(ev) {
       playTone(520, 0.07, "triangle");
       break;
     case "move_accepted":
-      playTone(640, 0.06, "sine");
       break;
     default:
       break;
@@ -3528,6 +3991,11 @@ async function init() {
   }
   initSetup();
   initSwapModal();
+  loadWorkDraft();
+  bindWorkWizardUI();
+  bindWorkSoundUI();
+  syncWorkGameMode();
+  board.setState({ fen: WORK_START_FEN, legal_moves: [], turn: "white", history: [], mode: "offline_preview", state: "idle", human_side: null, in_check: false });
   localTimer = setInterval(renderClocksInterpolated, 100);
   connectWS();
   const rawHash = (location.hash || "").replace(/^#\/?/, "").trim();
@@ -3545,8 +4013,8 @@ async function init() {
     clockBase = null;
   }
   if (hasHash) navigateWork(rawHash, { fromHash: true });
-  else if (state && state.state && state.state !== "idle") navigateWork("arena", { fromHash: true });
-  else navigateWork("new-match", { fromHash: true });
+  else navigateWork("arena", { fromHash: true });
+  renderWorkWizard();
   updateSidebarMatchCount();
 }
 
