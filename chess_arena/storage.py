@@ -98,6 +98,7 @@ class StorageManager:
         self.chess_history_path = self.logs_dir / "chess_history.jsonl"
         self.event_history_path = self.logs_dir / "event_history.jsonl"
         self.timeout_events_path = self.logs_dir / "timeout_events.jsonl"
+        self.provider_calls_path = self.logs_dir / "provider_calls.jsonl"
         self.match_history_path = self.logs_dir / "match_history.json"
         self.comments_path = self.logs_dir / "comments.json"
         self.matches_dir = self.logs_dir / "matches"
@@ -681,6 +682,48 @@ class StorageManager:
         if match_id is None:
             return data
         return data.get(str(match_id), [])
+
+    # --------------------------------------------------------- provider calls
+    def append_provider_call(self, record: dict[str, Any]) -> bool:
+        """Append one provider attempt record to ``logs/provider_calls.jsonl``.
+
+        Secrets are redacted; write failures are logged and never crash play.
+        """
+        try:
+            rec = redact_obj(dict(record))
+            rec.setdefault("timestamp", _dt.datetime.now(_dt.timezone.utc).isoformat())
+            line = json.dumps(rec, ensure_ascii=False, default=str)
+            with self._lock:
+                self.logs_dir.mkdir(parents=True, exist_ok=True)
+                with open(self.provider_calls_path, "a", encoding="utf-8") as fh:
+                    fh.write(line + "\n")
+                    fh.flush()
+            return True
+        except (OSError, ValueError, TypeError) as exc:
+            self._record_error("append_provider_call", exc)
+            return False
+
+    def read_provider_calls(self, limit: int = 500) -> list[dict[str, Any]]:
+        """Read the most recent provider call records (oldest -> newest)."""
+        rows: list[dict[str, Any]] = []
+        try:
+            if not self.provider_calls_path.is_file():
+                return rows
+            with self._lock:
+                lines = self.provider_calls_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            for line in lines[-max(1, int(limit)):]:
+                line = line.strip()
+                if not line:
+                    continue
+                try:
+                    obj = json.loads(line)
+                except (ValueError, json.JSONDecodeError):
+                    continue
+                if isinstance(obj, dict):
+                    rows.append(obj)
+        except OSError as exc:
+            self._record_error("read_provider_calls", exc)
+        return rows
 
     # ------------------------------------------------------------ model calls
     def log_model_call(self, request_id: str, side: str, record: dict[str, Any]) -> bool:

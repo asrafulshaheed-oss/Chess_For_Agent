@@ -4,6 +4,8 @@
 
 **Agentic AI Chess Intelligence — evaluate how well language models actually play chess.**
 
+Try it now : https://boss-defender.github.io/Chess_For_Agent
+
 <p>
   <a href="https://github.com/boss-defender/Chess_For_Agent"><img alt="GitHub" src="https://img.shields.io/badge/GitHub-boss--defender-1c3a2e?style=flat-square&logo=github"></a>
   <a href="https://github.com/asrafulshaheed-oss/Chess_For_Agent"><img alt="GitHub Mirror" src="https://img.shields.io/badge/GitHub-asrafulshaheed--oss-1c3a2e?style=flat-square&logo=github"></a>

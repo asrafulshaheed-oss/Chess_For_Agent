@@ -23,6 +23,7 @@ from .base import (
     ProviderConfig,
     ProviderError,
     error_from_status,
+    make_connection_checks,
     wrap_transport_error,
 )
 from .openai_compat import OpenAICompatProvider
@@ -50,9 +51,10 @@ class LMStudioProvider(OpenAICompatProvider):
             return self._native_models
         out: dict[str, dict[str, Any]] = {}
         url = f"{self.native_root}/api/v0/models"
+        client = self._make_isolated_client()
         try:
             resp = await asyncio.wait_for(
-                self._get_client().get(url, headers=self._auth_headers()),
+                client.get(url, headers=self._auth_headers()),
                 timeout=min(self.config.header_timeout, 10.0),
             )
             if resp.status_code < 400:
@@ -64,6 +66,8 @@ class LMStudioProvider(OpenAICompatProvider):
                             out[item["id"]] = item
         except Exception:  # noqa: BLE001 - native endpoint is optional enrichment
             out = {}
+        finally:
+            await self._close_client(client)
         self._native_models = out
         return out
 
@@ -137,12 +141,37 @@ class LMStudioProvider(OpenAICompatProvider):
         self._caps_cache[cache_key] = caps
         return caps
 
-    async def test_connection(self) -> ConnectionResult:
+    async def test_connection(
+        self,
+        *,
+        verify_inference: bool = False,
+        inference_stream: bool = True,
+        inference_timeout: float = 30.0,
+    ) -> ConnectionResult:
         t0 = time.perf_counter()
         verified: list[str] = []
-        details: dict[str, Any] = {"provider": "lmstudio", "base_url": self.base_url or "(not configured)"}
+        details: dict[str, Any] = {
+            "provider": "lmstudio",
+            "base_url": self.base_url or "(not configured)",
+            "idle_connection_eviction_seconds": 30.0,
+        }
         if not self.base_url:
-            return ConnectionResult(ok=False, message="Base URL is required for LM Studio.", details=details)
+            checks = make_connection_checks(
+                endpoint="failed", details={"endpoint": "Base URL is required for LM Studio."}
+            )
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=False, unavailable=True
+            )
+            return ConnectionResult(
+                ok=False,
+                message="Base URL is required for LM Studio.",
+                details={**details, "checks": checks, "statuses": statuses},
+                connection_ok=False,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
+            )
         try:
             models = await self.list_models()
             latency = (time.perf_counter() - t0) * 1000.0
@@ -155,6 +184,19 @@ class LMStudioProvider(OpenAICompatProvider):
                 ids = [m.id for m in models]
                 model_found = self.config.model in ids
                 if not model_found:
+                    checks = make_connection_checks(
+                        endpoint="verified",
+                        auth="verified",
+                        model="failed",
+                        details={
+                            "endpoint": self.base_url,
+                            "auth": "No API key required" if not self.config.api_key else "Bearer key accepted",
+                            "model": f"{self.config.model!r} not listed ({len(models)} available)",
+                        },
+                    )
+                    statuses, conn_health, inf_health = self._finish_connection_result(
+                        checks=checks, connection_ok=False, unavailable=False
+                    )
                     return ConnectionResult(
                         ok=False,
                         message=(
@@ -165,7 +207,12 @@ class LMStudioProvider(OpenAICompatProvider):
                         models=models,
                         model_found=False,
                         verified_layers=verified,
-                        details=details,
+                        details={**details, "checks": checks, "statuses": statuses, "connection_health": conn_health, "inference_health": inf_health},
+                        connection_ok=True,
+                        statuses=statuses,
+                        checks=checks,
+                        connection_health=conn_health,
+                        inference_health=inf_health,
                     )
                 verified.append("selected model present")
                 nm = native.get(self.config.model)
@@ -176,25 +223,96 @@ class LMStudioProvider(OpenAICompatProvider):
                             f"Model state is {nm['state']!r}; LM Studio may load it on first request or fail."
                         )
             caps = await self.detect_capabilities(self.config.model) if self.config.model else None
+            msg = (
+                f"LM Studio connected at {self.base_url}: {len(models)} model(s) available"
+                + (f", model {self.config.model!r} listed." if self.config.model else ".")
+                + " Connection verified (reachability/auth/model list); inference not tested."
+            )
+            checks = make_connection_checks(
+                endpoint="verified",
+                auth="verified",
+                model="verified",
+                details={
+                    "endpoint": self.base_url,
+                    "auth": "No API key required" if not self.config.api_key else "Bearer key accepted",
+                    "model": self.config.model or f"{len(models)} available",
+                },
+            )
+            inference: dict[str, Any] | None = None
+            overall_ok = True
+            if verify_inference:
+                inference = await self._run_inference_probe(
+                    model=self.config.model or (models[0].id if models else ""),
+                    stream=inference_stream,
+                    timeout=inference_timeout,
+                )
+                if inference.get("ok"):
+                    verified.append("inference verified")
+                    if inference.get("streaming"):
+                        verified.append("streaming verified")
+                else:
+                    overall_ok = False
+                    verified.append("inference failed")
+                    msg = (
+                        f"LM Studio connection verified at {self.base_url}, but the real inference test failed: "
+                        f"{inference.get('error') or 'unknown error'}"
+                    )
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=True, unavailable=False, inference=inference
+            )
+            details.update({
+                "checks": checks,
+                "statuses": statuses,
+                "connection_health": conn_health,
+                "inference_health": inf_health,
+            })
             return ConnectionResult(
-                ok=True,
-                message=f"LM Studio connected at {self.base_url}: {len(models)} model(s) available"
-                + (f", model {self.config.model!r} listed." if self.config.model else "."),
+                ok=overall_ok,
+                message=msg,
                 latency_ms=latency,
                 models=models,
                 capabilities=caps,
                 model_found=model_found,
                 verified_layers=verified,
                 details=details,
+                connection_ok=True,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )
         except ProviderError as exc:
             latency = (time.perf_counter() - t0) * 1000.0
+            endpoint_status = "failed" if exc.category in ("connection", "config") else "verified"
             if exc.category not in ("connection", "config"):
                 verified.append("endpoint reachable")
+            checks = make_connection_checks(
+                endpoint=endpoint_status,
+                auth="failed" if exc.category == "auth" else ("not_tested" if endpoint_status == "failed" else "verified"),
+                model="failed" if exc.category in ("not_found", "bad_request") else "not_tested",
+                details={"endpoint": self.base_url, "endpoint_error": exc.message},
+            )
+            unavailable = endpoint_status == "failed" or exc.category == "auth"
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=False, unavailable=unavailable
+            )
             return ConnectionResult(
                 ok=False,
                 message=exc.message,
                 latency_ms=latency,
                 verified_layers=verified,
-                details={**details, "error_category": exc.category, "status_code": exc.status_code},
+                details={
+                    **details,
+                    "error_category": exc.category,
+                    "status_code": exc.status_code,
+                    "checks": checks,
+                    "statuses": statuses,
+                    "connection_health": conn_health,
+                    "inference_health": inf_health,
+                },
+                connection_ok=False,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )

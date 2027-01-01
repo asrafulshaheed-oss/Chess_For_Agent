@@ -826,7 +826,24 @@ class GameController:
             return ["TAMPER_ALERT"]
         if event_type in ("CANCELLATION", "request_cancelled", "ai_request_cancelled"):
             return ["CANCELLATION"]
+        if event_type in ("provider_error", "PROVIDER_ERROR"):
+            return ["PROVIDER_ERROR"]
+        if event_type in ("provider_retry", "PROVIDER_RETRY", "ai_retry_requested"):
+            return ["PROVIDER_RETRY"]
         return []
+
+    def _create_provider(self, pconf: ProviderConfig) -> BaseProvider:
+        """Instantiate a provider and bind the forensic provider_calls.jsonl sink."""
+        provider = self.provider_factory(pconf)
+        binder = getattr(provider, "bind_call_sink", None)
+        if callable(binder):
+            binder(self.storage.append_provider_call)
+        else:
+            try:
+                provider.call_sink = self.storage.append_provider_call
+            except Exception:  # noqa: BLE001
+                pass
+        return provider
 
     def _record_event_history_locked(self, event_type: str, data: dict[str, Any]) -> None:
         if not self.match_id or self.match_id == "none":
@@ -1096,7 +1113,7 @@ class GameController:
                             "idle_timeout": cfg.idle_timeout,
                         }
                     )
-                    provider = self.provider_factory(pconf)
+                    provider = self._create_provider(pconf)
                     # Resolve a default model when the provider can supply one
                     # (especially Colab tunnels where no model choice is forced).
                     if not pconf.model:
@@ -1903,7 +1920,7 @@ class GameController:
             except ConfigError as exc:
                 raise GameError(str(exc), code="invalid_config", status=422)
             try:
-                new_provider = self.provider_factory(pconf)
+                new_provider = self._create_provider(pconf)
             except Exception as exc:  # noqa: BLE001
                 raise GameError(f"Could not create provider: {exc}", code="invalid_config", status=422)
             try:
@@ -2241,7 +2258,7 @@ class GameController:
                 "attempt": (ev.get("data") or {}).get("attempt"),
             }
             for ev in self.events
-            if ev.get("type") in ("provider_error", "ai_error", "ai_retry_requested")
+            if ev.get("type") in ("provider_error", "provider_retry", "ai_error", "ai_retry_requested")
         ]
         chat_comments = [dict(m) for m in self.chat]
         summary: dict[str, Any] = {
@@ -3421,6 +3438,31 @@ class GameController:
                                         break
                     return False
 
+                def on_provider_retry(info: dict[str, Any]) -> None:
+                    try:
+                        self._emit(
+                            "provider_retry",
+                            {
+                                "side": side,
+                                "turn_id": turn_id,
+                                "request_id": request_id,
+                                "attempt": info.get("attempt"),
+                                "next_attempt": info.get("next_attempt"),
+                                "retry_delay_ms": info.get("retry_delay_ms"),
+                                "provider": info.get("provider") or cfg.provider,
+                                "model": info.get("model") or cfg.model,
+                                "error_code": info.get("error_code"),
+                                "error_message": info.get("error_message"),
+                                "error_category": info.get("error_category"),
+                                "status_code": info.get("status_code"),
+                                "isolation_client_id": info.get("isolation_client_id"),
+                                "source": "provider_adapter",
+                            },
+                            broadcast=True,
+                        )
+                    except Exception:  # noqa: BLE001 - observer failure is non-fatal
+                        pass
+
                 req = GenerationRequest(
                     request_id=request_id,
                     model=cfg.model,
@@ -3432,6 +3474,7 @@ class GameController:
                     timeout=effective_timeout,
                     on_stream=on_stream,
                     stream=cfg.stream,
+                    extra={"provider_retry_cb": on_provider_retry},
                 )
                 attempt_task = asyncio.create_task(provider.generate(req))
                 self.active_request = ActiveRequest(
@@ -3628,6 +3671,25 @@ class GameController:
                     ]
                     if budget_now is not None:
                         delay = min(delay, max(0.0, budget_now - 0.02))
+                    self._emit(
+                        "provider_retry",
+                        {
+                            "side": side,
+                            "turn_id": turn_id,
+                            "request_id": request_id,
+                            "attempt": attempt,
+                            "next_attempt": attempt + 1,
+                            "retry_delay_ms": int(round(max(0.0, delay) * 1000.0)),
+                            "provider": cfg.provider,
+                            "model": cfg.model,
+                            "error_code": exc.code or exc.category,
+                            "error_message": exc.message,
+                            "error_category": exc.category,
+                            "status_code": exc.status_code,
+                            "source": "controller",
+                        },
+                        broadcast=True,
+                    )
                 if delay > 0:
                     await asyncio.sleep(delay)
                 continue

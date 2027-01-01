@@ -4,560 +4,718 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="description" content="Chess Arena — agentic AI chess evaluation platform">
+  <meta name="theme-color" content="#312E2B">
   <title>Chess Arena — Agentic AI Chess Intelligence</title>
-  <link rel="stylesheet" href="/static/css/style.css">
   <link rel="stylesheet" href="/static/css/tokens.css">
+  <link rel="stylesheet" href="/static/css/base.css">
+  <link rel="stylesheet" href="/static/css/components.css">
+  <link rel="stylesheet" href="/static/css/screens.css">
 </head>
 <body>
+  <a class="skip-link" href="#main">Skip to content</a>
   <svg width="0" height="0" style="position:absolute" aria-hidden="true" focusable="false">
     <defs>
       <linearGradient id="pGradW" x1="0.15" y1="0" x2="0.85" y2="1">
-        <stop offset="0" stop-color="#fffef8"/><stop offset="0.48" stop-color="#f5edd9"/><stop offset="1" stop-color="#d8c8a3"/>
+        <stop offset="0" stop-color="#ffffff"/><stop offset="0.48" stop-color="#f2f2f2"/><stop offset="1" stop-color="#d6d6d6"/>
       </linearGradient>
       <linearGradient id="pGradB" x1="0.15" y1="0" x2="0.85" y2="1">
-        <stop offset="0" stop-color="#417861"/><stop offset="0.48" stop-color="#234e3d"/><stop offset="1" stop-color="#0e2b21"/>
+        <stop offset="0" stop-color="#5a5a5a"/><stop offset="0.48" stop-color="#3a3a3a"/><stop offset="1" stop-color="#1e1e1e"/>
       </linearGradient>
       <linearGradient id="pSheen" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0" stop-color="#ffffff" stop-opacity="0.55"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
+        <stop offset="0" stop-color="#ffffff" stop-opacity="0.45"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/>
       </linearGradient>
     </defs>
   </svg>
-  <div id="app">
-    <header class="topbar">
-      <div class="brand">
-        <div class="brand-mark" aria-hidden="true">
-          <svg viewBox="0 0 100 100" width="34" height="34">
-            <path d="M36 84 Q34 68 42 56 Q36 52 34 44 Q40 36 48 34 L50 24 L58 30 Q72 34 76 50 Q78 62 70 68 L68 84 Z" fill="currentColor"/>
-            <circle cx="57" cy="45" r="2.6" fill="#f4efe0"/>
-          </svg>
+  <div class="app-shell" id="app-shell">
+    <aside class="sidebar" id="sidebar" aria-label="Primary navigation">
+      <div class="sidebar-head">
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 100 100" width="30" height="30"><path d="M36 84 Q34 68 42 56 Q36 52 34 44 Q40 36 48 34 L50 24 L58 30 Q72 34 76 50 Q78 62 70 68 L68 84 Z" fill="currentColor"/><circle cx="57" cy="45" r="2.6" fill="#262421"/></svg></div>
+          <div class="brand-text"><h1>Chess Arena</h1><p>Agentic AI Chess Lab</p></div>
         </div>
-        <div class="brand-text">
-          <h1>Chess Arena</h1>
-          <p>Agentic AI Chess Intelligence</p>
+        <button type="button" class="sidebar-collapse" id="btn-sidebar-collapse" aria-label="Collapse sidebar" title="Collapse sidebar">‹</button>
+      </div>
+      <nav class="side-nav" aria-label="Workspaces">
+        <div class="nav-group">
+          <div class="nav-group-label">Play</div>
+          <button type="button" class="nav-item" data-nav="arena" title="Arena"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2"/><path d="M4 12h16M12 4v16"/></svg><span class="nav-label">Arena</span></button>
+          <button type="button" class="nav-item" id="btn-new-match" data-nav="new-match" title="New Match"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span class="nav-label">New Match</span></button>
+          <a class="nav-item" href="/offline" title="Offline Demo"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M8 10l3 2-3 2M13 14h4"/></svg><span class="nav-label">Offline Demo</span></a>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-label">AI Configuration</div>
+          <button type="button" class="nav-item" data-nav="ai-players" title="AI Players"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3"/><path d="M3 20c0-3 3-5 6-5s6 2 6 5"/><circle cx="17" cy="10" r="2.5"/><path d="M15.5 20c0-2 1.5-3.5 3.5-3.5S22 18 22 20"/></svg><span class="nav-label">AI Players</span></button>
+          <button type="button" class="nav-item" data-nav="providers" title="Providers &amp; Models"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9L12 3z"/><path d="M12 12l8-4.5M12 12v9M12 12L4 7.5"/></svg><span class="nav-label">Providers &amp; Models</span></button>
+          <button type="button" class="nav-item" data-nav="match-rules" title="Match Rules"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg><span class="nav-label">Match Rules</span></button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-label">Intelligence</div>
+          <button type="button" class="nav-item" data-nav="history" title="Match History"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h10"/></svg><span class="nav-label">Match History</span></button>
+          <button type="button" class="nav-item" data-nav="analytics" title="Model Analytics"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg><span class="nav-label">Model Analytics</span></button>
+          <button type="button" class="nav-item" id="btn-memory" data-nav="ai-memory" title="AI Memory"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5z"/><path d="M9 9h6M9 13h6M9 17h3"/></svg><span class="nav-label">AI Memory</span></button>
+        </div>
+        <div class="nav-group">
+          <div class="nav-group-label">Monitoring</div>
+          <button type="button" class="nav-item" data-nav="live-thinking" title="Live Thinking"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3a7 7 0 0 0-4 12.7V19a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-3.3A7 7 0 0 0 12 3z"/><path d="M10 22h4"/></svg><span class="nav-label">Live Thinking</span></button>
+          <button type="button" class="nav-item" data-nav="context" title="Context Inspector"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 8l3 2-3 2M12 12h5"/></svg><span class="nav-label">Context Inspector</span></button>
+          <button type="button" class="nav-item" data-nav="provider-health" title="Provider Health"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2-7 4 14 2-7h6"/></svg><span class="nav-label">Provider Health</span></button>
+        </div>
+      </nav>
+      <div class="sidebar-foot">
+        <div class="nav-group system-group">
+          <div class="nav-group-label">System</div>
+          <button type="button" class="nav-item" data-nav="settings" title="Settings"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1"/></svg><span class="nav-label">Settings</span></button>
+          <button type="button" class="nav-item" data-nav="help" title="Help &amp; Documentation"><svg class="ico-svg" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M9.5 9a2.5 2.5 0 1 1 4 2c-.9.6-1.5 1.2-1.5 2.5M12 17h.01"/></svg><span class="nav-label">Help &amp; Documentation</span></button>
+        </div>
+        <div class="sidebar-status">
+          <div id="conn-status" class="conn-pill" title="Live connection status"><span class="dot"></span><span class="conn-text">Connecting…</span></div>
+          <div id="nav-status" class="site-status" aria-live="polite"><span class="dot"></span><span id="nav-status-text">Idle</span></div>
+          <div class="sidebar-provider" id="sidebar-provider-status">Server edition · provider calls logged</div>
+          <div class="sidebar-appinfo">Full AI arena · <span id="sidebar-match-count">0 saved matches</span></div>
         </div>
       </div>
-      <div class="topbar-right">
-        <div id="conn-status" class="conn-pill" title="Live connection status">
-          <span class="dot"></span><span class="conn-text">Connecting…</span>
-        </div>
-        <button id="btn-memory" class="btn btn-ghost" type="button">Match Memory</button>
-        <button id="btn-new-match" class="btn btn-ghost" type="button">New Match</button>
-        <button id="btn-settings" class="btn btn-ghost" type="button" hidden>Rules &amp; Clocks</button>
-      </div>
-    </header>
+    </aside>
+    <div class="sidebar-scrim" id="sidebar-scrim"></div>
 
-    <main>
-      <!-- ============================ SETUP VIEW ============================ -->
-      <section id="setup-view" class="view setup-view">
-        <div class="setup-hero">
-          <span class="eyebrow">AI Evaluation Arena</span>
-          <h2>Let the models play. <em>Judge the intelligence.</em></h2>
-          <p>Pit local models, Colab T4 tunnels and API providers against each other — or take a seat yourself. Every move is validated by a strict chess engine, every clock is authoritative, and every rejected attempt is recorded.</p>
-          <div class="hero-chips">
-            <span class="chip">Strict engine validation</span>
-            <span class="chip">4 clock modes · live rule changes</span>
-            <span class="chip">Reasoning-effort detection</span>
-            <span class="chip">Human undo (Human vs AI only)</span>
+    <div class="main-area">
+      <header class="mobile-topbar">
+        <button type="button" class="mobile-menu" id="btn-menu" aria-label="Open navigation" aria-expanded="false">☰</button>
+        <div class="brand">
+          <div class="brand-mark" aria-hidden="true"><svg viewBox="0 0 100 100" width="26" height="26"><path d="M36 84 Q34 68 42 56 Q36 52 34 44 Q40 36 48 34 L50 24 L58 30 Q72 34 76 50 Q78 62 70 68 L68 84 Z" fill="currentColor"/><circle cx="57" cy="45" r="2.6" fill="#262421"/></svg></div>
+          <div class="brand-text"><h1>Chess Arena</h1></div>
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" data-nav="new-match">New Match</button>
+      </header>
+
+      <main id="main" class="pages">
+        <!-- ============================== ARENA ============================== -->
+        <section class="page" id="page-arena" data-page="arena" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">Play</span>
+              <h1>Arena</h1>
+              <p>Watch or play the active match on the authoritative board — clocks, move history, commentary and live controls.</p>
+            </div>
+            <div class="page-actions">
+              <button id="btn-settings" class="btn btn-secondary btn-sm" type="button">Rules &amp; Clocks</button>
+              <button type="button" class="btn btn-primary btn-sm" data-nav="new-match">New Match</button>
+            </div>
           </div>
-        </div>
-
-        <div class="setup-grid">
-          <div class="panel player-setup" id="white-setup" data-side="white">
-            <div class="player-setup-head">
-              <span class="side-token white-token">W</span>
-              <div class="player-setup-title">
-                <h3>White Player</h3>
-                <p class="hint">Moves first</p>
+          <div id="arena-empty" class="notice" hidden>
+            <strong>No active match.</strong> Configure players, time control and options on New Match, then press Start Game — the board will open here. <button type="button" class="btn btn-primary btn-sm" data-nav="new-match">New Match</button>
+          </div>
+          <div class="game-layout">
+            <div class="board-column">
+              <div class="player-strip" id="strip-black" data-side="black">
+                <div class="strip-id"><span class="side-token black-token">B</span><div class="strip-names"><div class="strip-name">Black</div><div class="strip-meta"></div></div></div>
+                <div class="strip-captures" aria-label="Pieces captured by Black"></div>
+                <div class="strip-clock" id="black-strip-clock" aria-label="Black clock">∞</div>
+                <div class="strip-state"><span class="thinking-dots" hidden><i></i><i></i><i></i></span><span class="timeout-chip" hidden></span><span class="strip-badge"></span></div>
               </div>
-              <div class="segmented" role="group" aria-label="White player type">
-                <button type="button" class="seg-btn active" data-kind="ai">AI Model</button>
-                <button type="button" class="seg-btn" data-kind="human">Human</button>
+              <div class="board-shell"><div id="board" class="board" role="grid" aria-label="Chess board"></div></div>
+              <div class="player-strip" id="strip-white" data-side="white">
+                <div class="strip-id"><span class="side-token white-token">W</span><div class="strip-names"><div class="strip-name">White</div><div class="strip-meta"></div></div></div>
+                <div class="strip-captures" aria-label="Pieces captured by White"></div>
+                <div class="strip-clock" id="white-strip-clock" aria-label="White clock">∞</div>
+                <div class="strip-state"><span class="thinking-dots" hidden><i></i><i></i><i></i></span><span class="timeout-chip" hidden></span><span class="strip-badge"></span></div>
+              </div>
+              <div class="game-controls">
+                <button id="btn-undo" class="btn btn-ghost btn-sm" type="button" hidden>↶ Undo</button>
+                <button id="btn-pause" class="btn btn-ghost btn-sm" type="button">Pause</button>
+                <button id="btn-resign" class="btn btn-danger-ghost btn-sm" type="button" hidden>Resign</button>
+                <button id="btn-retry" class="btn btn-primary btn-sm" type="button" hidden>Retry AI Move</button>
+                <button id="btn-swap" class="btn btn-ghost btn-sm" type="button" hidden>⇄ Swap Model</button>
+                <button id="btn-flip" class="btn btn-ghost btn-sm" type="button">Flip Board</button>
+                <button id="btn-pgn" class="btn btn-ghost btn-sm" type="button">Export PGN</button>
               </div>
             </div>
-            <div class="ai-fields">
-              <div class="field-row">
-                <label class="field grow"><span>Provider</span><select class="f-provider"></select></label>
-                <label class="field grow"><span>Base URL</span><input class="f-base" type="text" spellcheck="false" autocomplete="off"></label>
-              </div>
-              <label class="field"><span>API Key <em class="env-hint"></em></span><input class="f-key" type="password" placeholder="Paste key — kept in server memory only" autocomplete="off"></label>
-              <div class="field-row">
-                <label class="field grow"><span>Model</span><input class="f-model" list="white-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id"></label>
-                <datalist id="white-model-list"></datalist>
-                <button type="button" class="btn btn-ghost btn-sm f-refresh">Refresh models</button>
-              </div>
-              <div class="field-row">
-                <label class="field grow"><span>Reasoning effort</span><select class="f-effort"></select></label>
-                <button type="button" class="btn btn-ghost btn-sm f-test">Test connection</button>
-              </div>
-              <div class="cap-note"></div>
-              <details class="advanced">
-                <summary>Advanced — generation settings &amp; manual reasoning override</summary>
-                <div class="advanced-grid">
-                  <label class="field"><span>Temperature</span><input class="f-temp" type="number" step="0.1" min="0" max="2" placeholder="provider default"></label>
-                  <label class="field"><span>Max tokens</span><input class="f-maxtok" type="number" step="1" min="1" placeholder="provider default"></label>
-                  <label class="field"><span>Manual reasoning levels</span><input class="f-manual" type="text" placeholder="e.g. low, medium, high"></label>
-                  <label class="field"><span>Manual parameter</span><select class="f-manual-param">
-                    <option value="">(auto)</option>
-                    <option value="reasoning_effort">reasoning_effort</option>
-                    <option value="reasoning">reasoning (OpenRouter style)</option>
-                    <option value="llama_cpp">llama_cpp (llama-server)</option>
-                  </select></label>
-                  <label class="field checkbox-field"><span>Stream output</span><input class="f-stream" type="checkbox" checked></label>
-                  <label class="field"><span>Generation timeout (s)</span><input class="f-gen-timeout" type="number" min="1" max="3600" step="1" placeholder="auto from clocks"></label>
-                  <label class="field"><span>Connect timeout (s)</span><input class="f-connect-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
-                  <label class="field"><span>Header timeout (s)</span><input class="f-header-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
-                  <label class="field"><span>First-token timeout (s)</span><input class="f-first-token-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
-                  <label class="field"><span>Idle timeout (s)</span><input class="f-idle-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+            <aside class="side">
+              <div class="panel status-panel">
+                <div class="status-head"><span id="turn-pill" class="turn-pill">White to move</span><span id="mode-pill" class="mode-pill">AI vs AI</span></div>
+                <div id="status-text" class="status-text">Waiting for game…</div>
+                <div id="match-elapsed" class="match-elapsed">Elapsed 0s</div>
+                <div class="clocks-grid">
+                  <div class="clock-card" id="total-clock-card"><div class="clock-label">Total match time</div><div class="clock-value" id="total-clock">∞</div><div class="clock-sub" id="total-clock-sub">Unlimited</div><div class="clock-bar"><span id="total-clock-bar"></span></div></div>
+                  <div class="clock-card" id="move-clock-card"><div class="clock-label">Move time</div><div class="clock-value" id="move-clock">∞</div><div class="clock-sub" id="move-clock-sub">Unlimited</div><div class="clock-bar"><span id="move-clock-bar"></span></div></div>
                 </div>
-                <p class="hint small">Manual levels are used only when the provider exposes no reasoning metadata, and are clearly labelled as manual (not detected).</p>
-              </details>
-              <div class="test-result" hidden></div>
-            </div>
-            <div class="human-fields" hidden>
-              <p class="human-note">You will play White directly on the board. In Human vs AI games you can undo your own moves as many times as you like.</p>
-            </div>
-          </div>
-
-          <div class="panel player-setup" id="black-setup" data-side="black">
-            <div class="player-setup-head">
-              <span class="side-token black-token">B</span>
-              <div class="player-setup-title">
-                <h3>Black Player</h3>
-                <p class="hint">Moves second</p>
-              </div>
-              <div class="segmented" role="group" aria-label="Black player type">
-                <button type="button" class="seg-btn active" data-kind="ai">AI Model</button>
-                <button type="button" class="seg-btn" data-kind="human">Human</button>
-              </div>
-            </div>
-            <div class="ai-fields">
-              <div class="field-row">
-                <label class="field grow"><span>Provider</span><select class="f-provider"></select></label>
-                <label class="field grow"><span>Base URL</span><input class="f-base" type="text" spellcheck="false" autocomplete="off"></label>
-              </div>
-              <label class="field"><span>API Key <em class="env-hint"></em></span><input class="f-key" type="password" placeholder="Paste key — kept in server memory only" autocomplete="off"></label>
-              <div class="field-row">
-                <label class="field grow"><span>Model</span><input class="f-model" list="black-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id"></label>
-                <datalist id="black-model-list"></datalist>
-                <button type="button" class="btn btn-ghost btn-sm f-refresh">Refresh models</button>
-              </div>
-              <div class="field-row">
-                <label class="field grow"><span>Reasoning effort</span><select class="f-effort"></select></label>
-                <button type="button" class="btn btn-ghost btn-sm f-test">Test connection</button>
-              </div>
-              <div class="cap-note"></div>
-              <details class="advanced">
-                <summary>Advanced — generation settings &amp; manual reasoning override</summary>
-                <div class="advanced-grid">
-                  <label class="field"><span>Temperature</span><input class="f-temp" type="number" step="0.1" min="0" max="2" placeholder="provider default"></label>
-                  <label class="field"><span>Max tokens</span><input class="f-maxtok" type="number" step="1" min="1" placeholder="provider default"></label>
-                  <label class="field"><span>Manual reasoning levels</span><input class="f-manual" type="text" placeholder="e.g. low, medium, high"></label>
-                  <label class="field"><span>Manual parameter</span><select class="f-manual-param">
-                    <option value="">(auto)</option>
-                    <option value="reasoning_effort">reasoning_effort</option>
-                    <option value="reasoning">reasoning (OpenRouter style)</option>
-                    <option value="llama_cpp">llama_cpp (llama-server)</option>
-                  </select></label>
-                  <label class="field checkbox-field"><span>Stream output</span><input class="f-stream" type="checkbox" checked></label>
-                  <label class="field"><span>Generation timeout (s)</span><input class="f-gen-timeout" type="number" min="1" max="3600" step="1" placeholder="auto from clocks"></label>
-                  <label class="field"><span>Connect timeout (s)</span><input class="f-connect-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
-                  <label class="field"><span>Header timeout (s)</span><input class="f-header-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
-                  <label class="field"><span>First-token timeout (s)</span><input class="f-first-token-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
-                  <label class="field"><span>Idle timeout (s)</span><input class="f-idle-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                <div id="thinking-box" class="thinking-box" hidden><span class="thinking-dots"><i></i><i></i><i></i></span><span id="thinking-text">Model is thinking…</span><span id="thinking-elapsed" class="mono"></span></div>
+                <div class="effort-live-row" id="effort-live-row" hidden>
+                  <span class="effort-live-label">Reasoning effort</span>
+                  <select id="effort-live-side" aria-label="Which player's reasoning effort"><option value="white">White</option><option value="black">Black</option></select>
+                  <select id="effort-live-select" aria-label="Reasoning effort level"></select>
+                  <button class="btn btn-primary btn-sm" id="effort-live-apply" type="button">Apply</button>
                 </div>
-                <p class="hint small">Manual levels are used only when the provider exposes no reasoning metadata, and are clearly labelled as manual (not detected).</p>
-              </details>
-              <div class="test-result" hidden></div>
-            </div>
-            <div class="human-fields" hidden>
-              <p class="human-note">You will play Black directly on the board. In Human vs AI games you can undo your own moves as many times as you like.</p>
-            </div>
-          </div>
-        </div>
-
-        <div class="panel clock-setup">
-          <div class="section-head">
-            <h3>Time Control</h3>
-            <span class="hint">Shared total match time · per-move time limit</span>
-          </div>
-          <div class="clock-modes" id="setup-clock-modes" role="radiogroup" aria-label="Time control mode">
-            <label class="clock-mode">
-              <input type="radio" name="clock-mode" value="1" checked>
-              <div><strong>Unlimited</strong><span>Total ∞ · Move ∞</span><small>No deadlines. Stalls are detected and surfaced without forfeiting.</small></div>
-            </label>
-            <label class="clock-mode">
-              <input type="radio" name="clock-mode" value="2">
-              <div><strong>Move clock</strong><span>Total ∞ · Move limited</span><small>Every turn has a deadline with dynamic warnings; move-time expiry skips that turn and never ends the match.</small></div>
-            </label>
-            <label class="clock-mode">
-              <input type="radio" name="clock-mode" value="3">
-              <div><strong>Match clock</strong><span>Total limited · Move ∞</span><small>At time: whoever captured more pieces wins.</small></div>
-            </label>
-            <label class="clock-mode">
-              <input type="radio" name="clock-mode" value="4">
-              <div><strong>Full timer</strong><span>Total limited · Move limited</span><small>Both apply · move limit ≤ ¼ of total limit.</small></div>
-            </label>
-          </div>
-          <div class="clock-inputs">
-            <div class="field" id="total-field" hidden>
-              <span>Total match time</span>
-              <div class="input-unit">
-                <input id="total-value" type="number" min="1" step="1" value="30">
-                <select id="total-unit"><option value="60">minutes</option><option value="3600">hours</option></select>
+                <div id="warning-list" class="warning-list"></div>
+                <div id="error-banner" class="error-banner" hidden><div id="error-text"></div><button id="btn-error-retry" class="btn btn-primary btn-sm" type="button">Retry AI Move</button></div>
+                <div id="result-banner" class="result-banner" hidden></div>
               </div>
-            </div>
-            <div class="field" id="move-field" hidden>
-              <span>Per-move time</span>
-              <div class="input-unit">
-                <input id="move-value" type="number" min="1" step="1" value="60">
-                <select id="move-unit"><option value="1">seconds</option><option value="60">minutes</option></select>
+              <div class="panel review-panel" id="review-panel" hidden>
+                <div class="panel-title chat-title">Final Reviews <span class="chat-limit">after the game · AI reflections</span></div>
+                <div class="review-messages" id="review-messages" aria-live="polite"></div>
               </div>
-            </div>
-            <div class="clock-hint" id="clock-hint"></div>
-          </div>
-        </div>
-
-        <div class="panel options-setup" id="options-setup">
-          <div class="section-head">
-            <h3>Arena Options</h3>
-            <span class="hint">Every option is wired to real behaviour — saved in this browser and sent to the backend on start.</span>
-          </div>
-          <div id="setup-options-grid" class="options-grid"></div>
-          <p class="hint small">Memory scope: <strong>shared</strong> lets both players use all saved games; <strong>isolated</strong> keeps each player's memory limited to their own games. All saved match records stay visible in Match Memory regardless of scope.</p>
-        </div>
-
-        <div class="setup-actions">
-          <div id="setup-error" class="form-error" role="alert"></div>
-          <button id="btn-start" class="btn btn-primary btn-lg" type="button">Start Game</button>
-        </div>
-      </section>
-
-      <!-- ============================= GAME VIEW ============================ -->
-      <section id="game-view" class="view game-view" hidden>
-        <div class="game-layout">
-          <div class="board-column">
-            <div class="player-strip" id="strip-black" data-side="black">
-              <div class="strip-id">
-                <span class="side-token black-token">B</span>
-                <div class="strip-names">
-                  <div class="strip-name">Black</div>
-                  <div class="strip-meta"></div>
+              <div class="panel chat-panel" id="chat-panel">
+                <div class="panel-title chat-title">Table Talk <span class="chat-meta"><span class="chat-limit">optional · max 10 words</span><span id="chat-count" class="chat-count">0 / 10 words</span></span></div>
+                <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
+                <div class="chat-input-row"><input id="chat-input" type="text" maxlength="160" placeholder="Say something… (optional, max 10 words)" autocomplete="off" aria-label="Table talk message"><button id="chat-send" class="btn btn-primary btn-sm" type="button">Send</button></div>
+                <div class="chat-error" id="chat-error"></div>
+              </div>
+              <div class="panel tabs-panel">
+                <div class="tabs" role="tablist">
+                  <button class="tab-btn active" data-tab="history" type="button" role="tab">Moves</button>
+                  <button class="tab-btn" data-tab="feed" type="button" role="tab">Live Feed</button>
+                  <button class="tab-btn" data-tab="stats" type="button" role="tab">Stats</button>
                 </div>
+                <div id="tab-history" class="tab-content"><div id="move-table" class="move-table"></div><div id="last-comment" class="last-comment" hidden></div></div>
+                <div id="tab-feed" class="tab-content" hidden><div id="event-feed" class="event-feed"></div></div>
+                <div id="tab-stats" class="tab-content" hidden><div id="stats-panel" class="stats-panel"></div></div>
               </div>
-              <div class="strip-captures" aria-label="Pieces captured by Black"></div>
-              <div class="strip-state">
-                <span class="thinking-dots" hidden><i></i><i></i><i></i></span>
-                <span class="strip-badge"></span>
+            </aside>
+          </div>
+          <section class="arena-monitor" id="arena-monitor" hidden>
+            <div class="arena-monitor-head">
+              <div>
+                <span class="eyebrow">Monitoring</span>
+                <h2>Live match monitoring</h2>
+                <p class="hint">Real provider-exposed thinking, transmitted context and provider health for this AI match — without leaving the Arena.</p>
+              </div>
+              <div class="segmented monitor-tabs" role="tablist" aria-label="Match monitoring panels">
+                <button type="button" class="seg-btn active" data-monitor-tab="live-thinking">Live Thinking</button>
+                <button type="button" class="seg-btn" data-monitor-tab="context">Context Inspector</button>
+                <button type="button" class="seg-btn" data-monitor-tab="provider-health">Provider Health</button>
               </div>
             </div>
-
-            <div class="board-shell">
-              <div id="board" class="board" role="grid" aria-label="Chess board"></div>
+            <div class="monitor-panes">
+              <div class="monitor-pane" data-monitor-pane="live-thinking"><div id="arena-mount-thinking"></div></div>
+              <div class="monitor-pane" data-monitor-pane="context" hidden><div id="arena-mount-context"></div></div>
+              <div class="monitor-pane" data-monitor-pane="provider-health" hidden><div id="arena-mount-health"></div></div>
             </div>
+          </section>
+        </section>
 
-            <div class="player-strip" id="strip-white" data-side="white">
-              <div class="strip-id">
+        <!-- ============================= NEW MATCH ============================ -->
+        <section class="page" id="page-new-match" data-page="new-match" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">Play</span>
+              <h1>New Match</h1>
+              <p>Who plays, how long they have and which arena options are enabled — review the current setup and start a server-authoritative match.</p>
+            </div>
+            <div class="page-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-nav="ai-players">AI Players</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-nav="match-rules">Match Rules</button>
+            </div>
+          </div>
+          <div class="newmatch-layout">
+            <div class="newmatch-main">
+              <div class="panel game-mode-card">
+                <div class="panel-head"><div><h3>Game Mode</h3><p class="hint">Who controls the pieces.</p></div></div>
+                <div class="mode-grid" id="setup-game-modes" role="radiogroup" aria-label="Game mode">
+                  <label class="mode-card"><input type="radio" name="setup-game-mode" value="ai_vs_ai" checked><div><strong>AI vs AI</strong><span>Model vs model</span><small>Both sides configured independently.</small></div></label>
+                  <label class="mode-card"><input type="radio" name="setup-game-mode" value="human_vs_ai"><div><strong>Human vs AI</strong><span>Take a seat</span><small>Set your color in AI Players.</small></div></label>
+                  <label class="mode-card disabled" title="Human vs Human is not supported — keep at least one AI player"><input type="radio" name="setup-game-mode" value="human_vs_human" disabled><div><strong>Human vs Human</strong><span>Not supported</span><small>Keep at least one AI player.</small></div></label>
+                </div>
+                <div class="mode-hint" id="setup-mode-hint">AI vs AI — both sides are models; undo is disabled.</div>
+              </div>
+              <div class="panel">
+                <div class="panel-title">Current configuration</div>
+                <div class="summary-grid">
+                  <div class="summary-card"><div class="sc-label">White</div><div class="sc-value" id="wm-white-kind">AI Model</div><div class="sc-meta" id="wm-white-model">—</div></div>
+                  <div class="summary-card"><div class="sc-label">Black</div><div class="sc-value" id="wm-black-kind">AI Model</div><div class="sc-meta" id="wm-black-model">—</div></div>
+                  <div class="summary-card"><div class="sc-label">Time control</div><div class="sc-value" id="wm-clock-summary">Unlimited</div><div class="sc-meta" id="wm-clock-meta">Total ∞ · Move ∞</div></div>
+                  <div class="summary-card"><div class="sc-label">Options</div><div class="sc-value" id="wm-options-summary">—</div><div class="sc-meta">Arena options enabled</div></div>
+                </div>
+                <p class="hint small" style="margin-top:12px">Edit players on <button type="button" class="inline-link" data-nav="ai-players">AI Players</button>; edit clocks and options on <button type="button" class="inline-link" data-nav="match-rules">Match Rules</button>.</p>
+              </div>
+            </div>
+            <div class="panel start-card">
+              <div class="panel-title">Start match</div>
+              <p class="hint">Every move is validated by the strict chess engine, clocks are authoritative, and the server keeps hash-chained histories, provider logs and memory.</p>
+              <div id="setup-error" class="form-error" role="alert"></div>
+              <button id="btn-start" class="btn btn-primary btn-lg" type="button">Start Game</button>
+              <div class="start-notes">
+                <div class="start-note"><strong>Human vs AI</strong><span>You play one side on the board; human undo is available for your moves.</span></div>
+                <div class="start-note"><strong>AI vs AI</strong><span>Both sides call their configured provider independently; undo is disabled.</span></div>
+                <div class="start-note"><strong>Server-side proxying</strong><span>API keys stay in server memory only and are never returned in state.</span></div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ============================ AI PLAYERS =========================== -->
+        <section class="page" id="page-ai-players" data-page="ai-players" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">AI Configuration</span>
+              <h1>AI Players</h1>
+              <p>Configure White and Black independently — provider, endpoint, API key, model, reasoning effort and advanced generation settings.</p>
+            </div>
+            <div class="page-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-nav="providers">Providers &amp; Models</button>
+              <button type="button" class="btn btn-primary btn-sm" data-nav="new-match">New Match</button>
+            </div>
+          </div>
+          <div class="players-grid">
+            <div class="panel player-setup" id="white-setup" data-side="white">
+              <div class="player-setup-head">
                 <span class="side-token white-token">W</span>
-                <div class="strip-names">
-                  <div class="strip-name">White</div>
-                  <div class="strip-meta"></div>
+                <div class="player-setup-title"><h3>White Player</h3><p class="hint">Moves first</p></div>
+                <div class="segmented" role="group" aria-label="White player type">
+                  <button type="button" class="seg-btn active" data-kind="ai">AI Model</button>
+                  <button type="button" class="seg-btn" data-kind="human">Human</button>
                 </div>
               </div>
-              <div class="strip-captures" aria-label="Pieces captured by White"></div>
-              <div class="strip-state">
-                <span class="thinking-dots" hidden><i></i><i></i><i></i></span>
-                <span class="strip-badge"></span>
-              </div>
-            </div>
-
-            <div class="game-controls">
-              <button id="btn-undo" class="btn btn-ghost" type="button" hidden>↶ Undo</button>
-              <button id="btn-pause" class="btn btn-ghost" type="button">Pause</button>
-              <button id="btn-resign" class="btn btn-danger-ghost" type="button" hidden>Resign</button>
-              <button id="btn-retry" class="btn btn-primary" type="button" hidden>Retry AI Move</button>
-              <button id="btn-swap" class="btn btn-ghost" type="button" hidden>⇄ Swap Model</button>
-              <button id="btn-flip" class="btn btn-ghost" type="button">Flip Board</button>
-              <button id="btn-pgn" class="btn btn-ghost" type="button">Export PGN</button>
-            </div>
-          </div>
-
-          <aside class="sidebar">
-            <div class="panel status-panel">
-              <div class="status-head">
-                <span id="turn-pill" class="turn-pill">White to move</span>
-                <span id="mode-pill" class="mode-pill">AI vs AI</span>
-              </div>
-              <div id="status-text" class="status-text">Waiting for game…</div>
-              <div id="match-elapsed" class="match-elapsed">Elapsed 0s</div>
-
-              <div class="clocks-grid">
-                <div class="clock-card" id="total-clock-card">
-                  <div class="clock-label">Total match time</div>
-                  <div class="clock-value" id="total-clock">∞</div>
-                  <div class="clock-sub" id="total-clock-sub">Unlimited</div>
-                  <div class="clock-bar"><span id="total-clock-bar"></span></div>
+              <div class="ai-fields">
+                <div class="field-row">
+                  <label class="field grow"><span>Provider</span><select class="f-provider"></select></label>
+                  <label class="field grow"><span>Base URL</span><input class="f-base" type="text" spellcheck="false" autocomplete="off"></label>
                 </div>
-                <div class="clock-card" id="move-clock-card">
-                  <div class="clock-label">Move time</div>
-                  <div class="clock-value" id="move-clock">∞</div>
-                  <div class="clock-sub" id="move-clock-sub">Unlimited</div>
-                  <div class="clock-bar"><span id="move-clock-bar"></span></div>
+                <label class="field"><span>API Key <em class="env-hint"></em></span><input class="f-key" type="password" placeholder="Paste key — kept in server memory only" autocomplete="off"></label>
+                <div class="field-row">
+                  <label class="field grow"><span>Model</span><input class="f-model" list="white-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id"></label>
+                  <datalist id="white-model-list"></datalist>
+                  <button type="button" class="btn btn-ghost btn-sm f-refresh">Refresh models</button>
                 </div>
-              </div>
-
-              <div id="thinking-box" class="thinking-box" hidden>
-                <span class="thinking-dots"><i></i><i></i><i></i></span>
-                <span id="thinking-text">Model is thinking…</span>
-                <span id="thinking-elapsed" class="mono"></span>
-              </div>
-
-              <div class="effort-live-row" id="effort-live-row" hidden>
-                <span class="effort-live-label">Reasoning effort</span>
-                <select id="effort-live-side" aria-label="Which player's reasoning effort"><option value="white">White</option><option value="black">Black</option></select>
-                <select id="effort-live-select" aria-label="Reasoning effort level"></select>
-                <button class="btn btn-primary btn-sm" id="effort-live-apply" type="button">Apply</button>
-              </div>
-
-              <div id="warning-list" class="warning-list"></div>
-              <div id="error-banner" class="error-banner" hidden>
-                <div id="error-text"></div>
-                <button id="btn-error-retry" class="btn btn-primary btn-sm" type="button">Retry AI Move</button>
-              </div>
-              <div id="result-banner" class="result-banner" hidden></div>
-            </div>
-
-            <div class="panel activity-panel" id="activity-panel">
-              <div class="panel-title chat-title">Thinking &amp; Activity <span class="chat-limit">provider-exposed output only</span>
-                <button id="btn-activity-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="activity-body">👁 Open Thinking / Activity</button>
-              </div>
-              <div id="activity-body" hidden>
-                <div id="activity-meta" class="activity-meta">No active model request.</div>
-                <div id="activity-note" class="activity-note"></div>
-                <div class="activity-label" id="activity-reasoning-label" hidden>Exposed reasoning / progress</div>
-                <div id="activity-reasoning" class="activity-stream" hidden></div>
-                <div class="activity-label" id="activity-content-label" hidden>Streamed response output</div>
-                <div id="activity-content" class="activity-stream" hidden></div>
-              </div>
-            </div>
-
-            <div class="panel context-panel" id="ai-context-panel">
-              <div class="panel-title chat-title">AI Context Inspector <span class="chat-limit">actual transmitted context</span>
-                <button id="btn-context-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="context-body">🔍 Open AI Context</button>
-              </div>
-              <div id="context-body" hidden>
-                <div class="segmented" role="group" aria-label="Which AI context">
-                  <button type="button" class="seg-btn active" id="ctx-side-white" data-ctx-side="white">White AI</button>
-                  <button type="button" class="seg-btn" id="ctx-side-black" data-ctx-side="black">Black AI</button>
+                <div class="field-row">
+                  <label class="field grow"><span>Reasoning effort</span><select class="f-effort"></select></label>
+                  <button type="button" class="btn btn-ghost btn-sm f-test">Test connection</button>
                 </div>
-                <div id="context-summary" class="activity-note"></div>
-                <div class="activity-label">Board snapshot, moves, events &amp; clocks</div>
-                <pre id="context-fields" class="activity-stream" style="white-space:pre-wrap;max-height:230px;overflow:auto;margin:0"></pre>
-                <details open>
-                  <summary class="activity-label">Actual prompt transmitted (user message)</summary>
-                  <pre id="context-prompt" class="activity-stream" style="white-space:pre-wrap;max-height:280px;overflow:auto"></pre>
+                <div class="cap-note"></div>
+                <details class="advanced">
+                  <summary>Advanced — generation settings &amp; manual reasoning override</summary>
+                  <div class="advanced-grid">
+                    <label class="field"><span>Temperature</span><input class="f-temp" type="number" step="0.1" min="0" max="2" placeholder="provider default"></label>
+                    <label class="field"><span>Max tokens</span><input class="f-maxtok" type="number" step="1" min="1" placeholder="provider default"></label>
+                    <label class="field"><span>Manual reasoning levels</span><input class="f-manual" type="text" placeholder="e.g. low, medium, high"></label>
+                    <label class="field"><span>Manual parameter</span><select class="f-manual-param"><option value="">(auto)</option><option value="reasoning_effort">reasoning_effort</option><option value="reasoning">reasoning (OpenRouter style)</option><option value="llama_cpp">llama_cpp (llama-server)</option></select></label>
+                    <label class="field checkbox-field"><span>Stream output</span><input class="f-stream" type="checkbox" checked></label>
+                    <label class="field"><span>Generation timeout (s)</span><input class="f-gen-timeout" type="number" min="1" max="3600" step="1" placeholder="auto from clocks"></label>
+                    <label class="field"><span>Connect timeout (s)</span><input class="f-connect-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                    <label class="field"><span>Header timeout (s)</span><input class="f-header-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                    <label class="field"><span>First-token timeout (s)</span><input class="f-first-token-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                    <label class="field"><span>Idle timeout (s)</span><input class="f-idle-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                  </div>
+                  <p class="hint small">Manual levels are used only when the provider exposes no reasoning metadata, and are clearly labelled as manual (not detected).</p>
                 </details>
-                <details>
-                  <summary class="activity-label">System prompt transmitted</summary>
-                  <pre id="context-system" class="activity-stream" style="white-space:pre-wrap;max-height:220px;overflow:auto"></pre>
+                <div class="test-result" hidden></div>
+              </div>
+              <div class="human-fields" hidden><p class="human-note">You will play White directly on the board. In Human vs AI games you can undo your own moves as many times as you like.</p></div>
+            </div>
+
+            <div class="panel player-setup" id="black-setup" data-side="black">
+              <div class="player-setup-head">
+                <span class="side-token black-token">B</span>
+                <div class="player-setup-title"><h3>Black Player</h3><p class="hint">Moves second</p></div>
+                <div class="segmented" role="group" aria-label="Black player type">
+                  <button type="button" class="seg-btn active" data-kind="ai">AI Model</button>
+                  <button type="button" class="seg-btn" data-kind="human">Human</button>
+                </div>
+              </div>
+              <div class="ai-fields">
+                <div class="field-row">
+                  <label class="field grow"><span>Provider</span><select class="f-provider"></select></label>
+                  <label class="field grow"><span>Base URL</span><input class="f-base" type="text" spellcheck="false" autocomplete="off"></label>
+                </div>
+                <label class="field"><span>API Key <em class="env-hint"></em></span><input class="f-key" type="password" placeholder="Paste key — kept in server memory only" autocomplete="off"></label>
+                <div class="field-row">
+                  <label class="field grow"><span>Model</span><input class="f-model" list="black-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id"></label>
+                  <datalist id="black-model-list"></datalist>
+                  <button type="button" class="btn btn-ghost btn-sm f-refresh">Refresh models</button>
+                </div>
+                <div class="field-row">
+                  <label class="field grow"><span>Reasoning effort</span><select class="f-effort"></select></label>
+                  <button type="button" class="btn btn-ghost btn-sm f-test">Test connection</button>
+                </div>
+                <div class="cap-note"></div>
+                <details class="advanced">
+                  <summary>Advanced — generation settings &amp; manual reasoning override</summary>
+                  <div class="advanced-grid">
+                    <label class="field"><span>Temperature</span><input class="f-temp" type="number" step="0.1" min="0" max="2" placeholder="provider default"></label>
+                    <label class="field"><span>Max tokens</span><input class="f-maxtok" type="number" step="1" min="1" placeholder="provider default"></label>
+                    <label class="field"><span>Manual reasoning levels</span><input class="f-manual" type="text" placeholder="e.g. low, medium, high"></label>
+                    <label class="field"><span>Manual parameter</span><select class="f-manual-param"><option value="">(auto)</option><option value="reasoning_effort">reasoning_effort</option><option value="reasoning">reasoning (OpenRouter style)</option><option value="llama_cpp">llama_cpp (llama-server)</option></select></label>
+                    <label class="field checkbox-field"><span>Stream output</span><input class="f-stream" type="checkbox" checked></label>
+                    <label class="field"><span>Generation timeout (s)</span><input class="f-gen-timeout" type="number" min="1" max="3600" step="1" placeholder="auto from clocks"></label>
+                    <label class="field"><span>Connect timeout (s)</span><input class="f-connect-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                    <label class="field"><span>Header timeout (s)</span><input class="f-header-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                    <label class="field"><span>First-token timeout (s)</span><input class="f-first-token-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                    <label class="field"><span>Idle timeout (s)</span><input class="f-idle-timeout" type="number" min="1" max="3600" step="1" placeholder="provider default"></label>
+                  </div>
+                  <p class="hint small">Manual levels are used only when the provider exposes no reasoning metadata, and are clearly labelled as manual (not detected).</p>
                 </details>
+                <div class="test-result" hidden></div>
               </div>
+              <div class="human-fields" hidden><p class="human-note">You will play Black directly on the board. In Human vs AI games you can undo your own moves as many times as you like.</p></div>
             </div>
-
-            <div class="panel review-panel" id="review-panel" hidden>
-              <div class="panel-title chat-title">Final Reviews <span class="chat-limit">after the game · AI reflections</span></div>
-              <div class="review-messages" id="review-messages" aria-live="polite"></div>
-            </div>
-
-            <div class="panel chat-panel" id="chat-panel">
-              <div class="panel-title chat-title">Table Talk <span class="chat-limit">optional · max 10 words</span></div>
-              <div class="chat-messages" id="chat-messages" aria-live="polite"></div>
-              <div class="chat-input-row">
-                <input id="chat-input" type="text" maxlength="160" placeholder="Say something… (optional, max 10 words)" autocomplete="off" aria-label="Table talk message">
-                <button id="chat-send" class="btn btn-primary btn-sm" type="button">Send</button>
-              </div>
-              <div class="chat-meta"><span id="chat-count" class="chat-count">0 / 10 words</span></div>
-              <div class="chat-error" id="chat-error"></div>
-            </div>
-
-            <div class="panel tabs-panel">
-              <div class="tabs" role="tablist">
-                <button class="tab-btn active" data-tab="history" type="button" role="tab">Moves</button>
-                <button class="tab-btn" data-tab="feed" type="button" role="tab">Live Feed</button>
-                <button class="tab-btn" data-tab="stats" type="button" role="tab">Stats</button>
-              </div>
-              <div id="tab-history" class="tab-content">
-                <div id="move-table" class="move-table"></div>
-                <div id="last-comment" class="last-comment" hidden></div>
-              </div>
-              <div id="tab-feed" class="tab-content" hidden>
-                <div id="event-feed" class="event-feed"></div>
-              </div>
-              <div id="tab-stats" class="tab-content" hidden>
-                <div id="stats-panel" class="stats-panel"></div>
-              </div>
-            </div>
-          </aside>
-        </div>
-      </section>
-    </main>
-
-    <!-- =========================== SWAP MODEL MODAL ========================= -->
-    <div id="swap-modal" class="modal-backdrop" hidden>
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="swap-title">
-        <div class="modal-head">
-          <h3 id="swap-title">⇄ Swap Model / Provider</h3>
-          <button class="modal-close" type="button" data-close="swap-modal" aria-label="Close">✕</button>
-        </div>
-        <div class="modal-body">
-          <p class="hint">Change a player's API key, model or provider mid-match — API (Token Harbor / OpenRouter) ↔ local (Ollama / LM Studio) ↔ Google Colab tunnel. The new connection is validated before applying; the board, clocks and history stay unchanged, and an in-flight request for that player is cancelled and resubmitted with the new model.</p>
-          <label class="field"><span>Player to change</span>
-            <select id="swap-side"><option value="white">White player</option><option value="black">Black player</option></select>
-          </label>
-          <div id="swap-human-note" class="human-note" hidden>This player is Human — choose the AI player.</div>
-          <div id="swap-ai-fields" class="swap-fields">
-            <div class="field-row">
-              <label class="field grow"><span>Provider</span><select id="swap-provider"></select></label>
-              <label class="field grow"><span id="swap-url-label">Base URL</span><input id="swap-base" type="text" spellcheck="false" autocomplete="off"></label>
-            </div>
-            <label class="field"><span>API Key <em id="swap-key-hint" class="hint"></em></span><input id="swap-key" type="password" autocomplete="off" placeholder="Leave blank to keep the current key, or paste a new key"></label>
-            <div class="field-row">
-              <label class="field grow"><span>Model</span><input id="swap-model" list="swap-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id"></label>
-              <datalist id="swap-model-list"></datalist>
-              <button class="btn btn-ghost btn-sm" id="swap-refresh" type="button">Refresh models</button>
-            </div>
-            <div class="field-row">
-              <label class="field grow"><span>Reasoning effort</span><select id="swap-effort"></select></label>
-              <label class="field checkbox-field"><span>Stream output</span><input id="swap-stream" type="checkbox" checked></label>
-              <button class="btn btn-ghost btn-sm" id="swap-test" type="button">Test connection</button>
-            </div>
-            <div id="swap-result" class="test-result" hidden></div>
           </div>
-          <div id="swap-error" class="form-error" role="alert"></div>
-          <div class="modal-actions">
-            <button class="btn btn-ghost" type="button" data-close="swap-modal">Cancel</button>
-            <button id="swap-apply" class="btn btn-primary" type="button">Test &amp; Apply Swap</button>
+        </section>
+
+        <!-- ======================== PROVIDERS & MODELS ======================== -->
+        <section class="page" id="page-providers" data-page="providers" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">AI Configuration</span>
+              <h1>Providers &amp; Models</h1>
+              <p>Supported endpoints for local and hosted models. Configure credentials and model ids per player on AI Players; provider calls and recovery events are recorded on Provider Health.</p>
+            </div>
+            <div class="page-actions">
+              <button type="button" class="btn btn-secondary btn-sm" data-nav="ai-players">AI Players</button>
+              <button type="button" class="btn btn-secondary btn-sm" data-nav="provider-health">Provider Health</button>
+            </div>
           </div>
-        </div>
-      </div>
+          <div class="panel">
+            <div class="panel-title">Current assignments</div>
+            <div class="summary-grid">
+              <div class="summary-card"><div class="sc-label">White player</div><div class="sc-value" id="wp-white-kind">—</div><div class="sc-meta" id="wp-white-model">—</div></div>
+              <div class="summary-card"><div class="sc-label">Black player</div><div class="sc-value" id="wp-black-kind">—</div><div class="sc-meta" id="wp-black-model">—</div></div>
+              <div class="summary-card"><div class="sc-label">Provider diagnostics</div><div class="sc-value" id="wp-health-summary">No calls yet</div><div class="sc-meta">Latency, retries, recovery &amp; lifecycle</div></div>
+              <div class="summary-card"><div class="sc-label">Server edition</div><div class="sc-value">Server-side proxying</div><div class="sc-meta">Keys stay in server memory · logs in logs/provider_calls.jsonl</div></div>
+            </div>
+          </div>
+          <div class="fgrid provider-grid">
+            <div class="fcard"><div class="ico">OL</div><h3>Ollama (local)</h3><p>Default endpoint <span class="mono">http://localhost:11434</span>. Model discovery reads local models and reasoning capabilities. Key env: <span class="mono">OLLAMA_API_KEY</span> (optional).</p><div class="links"><button type="button" class="btn btn-ghost btn-sm" data-nav="ai-players">Configure</button></div></div>
+            <div class="fcard"><div class="ico">LM</div><h3>LM Studio (local)</h3><p>Default endpoint <span class="mono">http://localhost:1234/v1</span>. OpenAI-compatible local server; models are discovered from <span class="mono">/models</span>. Key env: <span class="mono">LMSTUDIO_API_KEY</span> (optional).</p><div class="links"><button type="button" class="btn btn-ghost btn-sm" data-nav="ai-players">Configure</button></div></div>
+            <div class="fcard"><div class="ico">CO</div><h3>Google Colab / llama-server</h3><p>Paste a Cloudflare quick tunnel URL pointing at <span class="mono">llama-server</span>. Model name, context window and reasoning tiers are read from <span class="mono">/props</span>. Key env: <span class="mono">COLAB_AGENT_API_KEY</span>.</p><div class="links"><button type="button" class="btn btn-ghost btn-sm" data-nav="ai-players">Configure</button></div></div>
+            <div class="fcard"><div class="ico">TH</div><h3>Token Harbor (API)</h3><p>Default endpoint <span class="mono">https://tokenharbor.ai/v1</span>. Send an API key from AI Players — it is kept in server memory only. Env: <span class="mono">TOKENHARBOR_API_KEY</span>.</p><div class="links"><button type="button" class="btn btn-ghost btn-sm" data-nav="ai-players">Configure</button></div></div>
+            <div class="fcard"><div class="ico">OR</div><h3>OpenRouter (API)</h3><p>Default endpoint <span class="mono">https://openrouter.ai/api/v1</span>. Supports reasoning metadata and streamed responses. Env: <span class="mono">OPENROUTER_API_KEY</span>.</p><div class="links"><button type="button" class="btn btn-ghost btn-sm" data-nav="ai-players">Configure</button></div></div>
+            <div class="fcard"><div class="ico">CU</div><h3>Custom OpenAI-compatible</h3><p>Any OpenAI-compatible base URL. Provide a base URL, optional key and model id; Refresh/Test connection discovers models and reasoning levels. Env: <span class="mono">CUSTOM_API_KEY</span>.</p><div class="links"><button type="button" class="btn btn-ghost btn-sm" data-nav="ai-players">Configure</button></div></div>
+          </div>
+        </section>
+
+        <!-- ============================ MATCH RULES =========================== -->
+        <section class="page" id="page-match-rules" data-page="match-rules" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">AI Configuration</span>
+              <h1>Match Rules</h1>
+              <p>Time control and arena options. Changes are sent to the backend when you start a match; mid-match changes are available in Settings.</p>
+            </div>
+            <div class="page-actions">
+              <button type="button" class="btn btn-primary btn-sm" data-nav="new-match">Review &amp; Start</button>
+            </div>
+          </div>
+          <div class="rules-layout">
+            <div class="panel clock-setup">
+              <div class="panel-head"><div><h3>Time Control</h3><p class="hint">Shared total match time · per-move time limit</p></div></div>
+              <div class="clock-modes" id="setup-clock-modes" role="radiogroup" aria-label="Time control mode">
+                <label class="clock-mode"><input type="radio" name="clock-mode" value="1" checked><div><strong>Unlimited</strong><span>Total ∞ · Move ∞</span><small>No deadlines. Stalls are detected and surfaced without forfeiting.</small></div></label>
+                <label class="clock-mode"><input type="radio" name="clock-mode" value="2"><div><strong>Move clock</strong><span>Total ∞ · Move limited</span><small>Every turn has a deadline; move-time expiry skips that turn and never ends the match.</small></div></label>
+                <label class="clock-mode"><input type="radio" name="clock-mode" value="3"><div><strong>Match clock</strong><span>Total limited · Move ∞</span><small>At time: whoever captured more pieces wins.</small></div></label>
+                <label class="clock-mode"><input type="radio" name="clock-mode" value="4"><div><strong>Full timer</strong><span>Total limited · Move limited</span><small>Both apply · move limit ≤ ¼ of total limit.</small></div></label>
+              </div>
+              <div class="clock-inputs">
+                <div class="field" id="total-field" hidden><span>Total match time</span><div class="input-unit"><input id="total-value" type="number" min="1" step="1" value="30"><select id="total-unit"><option value="60">minutes</option><option value="3600">hours</option></select></div></div>
+                <div class="field" id="move-field" hidden><span>Per-move time</span><div class="input-unit"><input id="move-value" type="number" min="1" step="1" value="60"><select id="move-unit"><option value="1">seconds</option><option value="60">minutes</option></select></div></div>
+              </div>
+              <div class="clock-hint" id="clock-hint"></div>
+            </div>
+            <div class="rules-right">
+              <div class="panel options-setup" id="options-setup">
+                <div class="panel-head"><div><h3>Arena Options</h3><p class="hint">Every option is wired to real behaviour — saved in this browser and sent to the backend on start.</p></div></div>
+                <div id="setup-options-grid" class="options-grid"></div>
+                <p class="hint small" style="margin-top:12px">Memory scope: <strong>shared</strong> lets both players use all saved games; <strong>isolated</strong> keeps each player's memory limited to their own games. All saved match records stay visible in AI Memory regardless of scope.</p>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================== MATCH HISTORY ========================== -->
+        <section class="page" id="page-history" data-page="history" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">Intelligence</span>
+              <h1>Match History</h1>
+              <p>Every saved match with players, result, duration and recorded mistakes. Open a row to inspect moves, final reviews and PGN.</p>
+            </div>
+            <div class="page-actions"><button type="button" class="btn btn-secondary btn-sm" data-nav="analytics">Model Analytics</button></div>
+          </div>
+          <div id="history-list" class="history-list"><div class="history-empty">Loading saved matches…</div></div>
+          <div id="history-detail" class="history-detail" hidden></div>
+        </section>
+
+        <!-- =========================== MODEL ANALYTICS ======================== -->
+        <section class="page" id="page-analytics" data-page="analytics" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">Intelligence</span>
+              <h1>Model Analytics</h1>
+              <p>Aggregated performance from server-stored matches: win rates, response latency, illegal attempts, timeouts and provider errors per player identity.</p>
+            </div>
+            <div class="page-actions"><button type="button" class="btn btn-secondary btn-sm" data-nav="history">Match History</button></div>
+          </div>
+          <div id="analytics-summary" class="analytics-cards"></div>
+          <div id="analytics-body" class="analytics-body"></div>
+        </section>
+
+        <!-- ============================== AI MEMORY =========================== -->
+        <section class="page" id="page-ai-memory" data-page="ai-memory" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">Intelligence</span>
+              <h1>AI Memory</h1>
+              <p>Persistent server-stored match records with PGN, moves, comments, final reviews and objectively recorded mistakes. Memory context is budgeted and identity-aware; deleting records removes them from future model memory too.</p>
+            </div>
+          </div>
+          <div id="memory-modal" class="panel embed-panel memory-workspace" hidden>
+            <div class="embed-head"><h3 id="memory-title">Saved match records</h3><button class="modal-close" type="button" data-close="memory-modal" aria-label="Close" hidden>✕</button></div>
+            <div class="memory-toolbar">
+              <input id="memory-search" type="search" placeholder="Search players, models, openings, result…" aria-label="Search match history">
+              <select id="memory-side" aria-label="Filter by side player kind"><option value="">All sides</option><option value="ai">AI player involved</option><option value="human">Human player involved</option></select>
+              <select id="memory-result" aria-label="Filter by result"><option value="">Any result</option><option value="1-0">White wins (1-0)</option><option value="0-1">Black wins (0-1)</option><option value="1/2-1/2">Draw (½-½)</option></select>
+              <button id="memory-search-btn" class="btn btn-primary btn-sm" type="button">Search</button>
+              <button id="memory-export" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
+              <button id="memory-clear" class="btn btn-danger-ghost btn-sm" type="button">Clear All</button>
+            </div>
+            <div id="memory-status" class="memory-status"></div>
+            <div class="memory-layout">
+              <div id="memory-list" class="memory-list" aria-live="polite"></div>
+              <div id="memory-detail" class="memory-detail"><div class="memory-empty">Select a match to inspect its full record, reviews, mistakes and PGN.</div></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================== LIVE THINKING ========================== -->
+        <section class="page" id="page-live-thinking" data-page="live-thinking" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">Monitoring</span>
+              <h1>Live Thinking</h1>
+              <p>Actual model-exposed reasoning and streamed activity for the active request. Nothing is fabricated — providers that expose no reasoning text show only real progress and visible output.</p>
+            </div>
+            <div class="page-actions"><button type="button" class="btn btn-secondary btn-sm" data-nav="arena">Back to Arena</button></div>
+          </div>
+          <div class="panel embed-panel activity-panel" id="activity-panel">
+            <div class="panel-title chat-title">Model Thinking <span class="chat-limit">provider-exposed output only</span>
+              <button id="btn-activity-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="activity-body">Open Think</button>
+            </div>
+            <div id="activity-body" hidden>
+              <div id="activity-meta" class="activity-meta">No active model request.</div>
+              <div id="activity-note" class="activity-note"></div>
+              <div class="activity-label" id="activity-reasoning-label" hidden>Exposed reasoning / progress</div>
+              <div id="activity-reasoning" class="activity-stream" hidden></div>
+              <div class="activity-label" id="activity-content-label" hidden>Streamed response output</div>
+              <div id="activity-content" class="activity-stream" hidden></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================= CONTEXT INSPECTOR ======================== -->
+        <section class="page" id="page-context" data-page="context" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">Monitoring</span>
+              <h1>Context Inspector</h1>
+              <p>Exactly what each AI last received for its move request — full authoritative board snapshot, legal moves, latest chess moves, timeout events, clocks, reasoning effort and the actual prompt transmitted. No API keys or secrets are shown.</p>
+            </div>
+            <div class="page-actions"><button type="button" class="btn btn-secondary btn-sm" data-nav="arena">Back to Arena</button></div>
+          </div>
+          <div class="panel embed-panel context-panel" id="ai-context-panel">
+            <div class="panel-title chat-title">AI Context Inspector <span class="chat-limit">actual transmitted context</span>
+              <button id="btn-context-toggle" class="btn btn-ghost btn-sm" type="button" aria-expanded="false" aria-controls="context-body">Open AI Context</button>
+            </div>
+            <div id="context-body" hidden>
+              <div class="segmented" role="group" aria-label="Which AI context">
+                <button type="button" class="seg-btn active" id="ctx-side-white" data-ctx-side="white">White AI</button>
+                <button type="button" class="seg-btn" id="ctx-side-black" data-ctx-side="black">Black AI</button>
+              </div>
+              <div id="context-summary" class="activity-note"></div>
+              <div class="activity-label">Board snapshot, moves, events &amp; clocks</div>
+              <pre id="context-fields" class="activity-stream" style="white-space:pre-wrap;max-height:260px;overflow:auto;margin:0"></pre>
+              <details open><summary class="activity-label">Actual prompt transmitted (user message)</summary><pre id="context-prompt" class="activity-stream" style="white-space:pre-wrap;max-height:300px;overflow:auto"></pre></details>
+              <details><summary class="activity-label">System prompt transmitted</summary><pre id="context-system" class="activity-stream" style="white-space:pre-wrap;max-height:240px;overflow:auto"></pre></details>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================== PROVIDER HEALTH ========================= -->
+        <section class="page" id="page-provider-health" data-page="provider-health" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">Monitoring</span>
+              <h1>Provider Health</h1>
+              <p>Connection health (endpoint, authentication, model discovery) is tracked separately from inference health (real generation and streaming). Every provider call retries the whole request up to 3 attempts with 0.5 s → 1 s backoff inside the move budget; 4xx errors fail fast; Retry-After is honored on 402/429.</p>
+            </div>
+            <div class="page-actions"><button type="button" class="btn btn-secondary btn-sm" id="wh-refresh">Refresh diagnostics</button></div>
+          </div>
+          <div class="panel embed-panel" id="wh-panel">
+            <div class="panel-title">Server provider calls</div>
+            <div id="wh-summary" class="diag-totals"></div>
+            <div id="wh-cards" class="diag-grid"></div>
+            <details class="adv diag-details"><summary>Detailed call log (<span id="wh-count">0</span> records)</summary>
+              <div class="diag-log-wrap"><pre class="diag-log" id="wh-calls"></pre></div>
+            </details>
+          </div>
+        </section>
+
+        <!-- ============================== SETTINGS ============================ -->
+        <section class="page" id="page-settings" data-page="settings" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">System</span>
+              <h1>Settings</h1>
+              <p>Live match rules, arena options and server-side data controls. Elapsed time is preserved when clocks change mid-match.</p>
+            </div>
+          </div>
+          <div class="settings-grid">
+            <div class="panel embed-panel" id="settings-modal" hidden>
+              <h3 id="settings-title">Rules &amp; Clocks</h3>
+              <p class="hint" id="settings-live-note">Change time controls mid-match. Elapsed total time is preserved, both AI players are notified with the new limits, and an in-flight AI request is cancelled and resubmitted with the updated context.</p>
+              <div class="clock-modes compact" id="settings-clock-modes" role="radiogroup" aria-label="Change time control mode">
+                <label class="clock-mode"><input type="radio" name="s-clock-mode" value="1"><div><strong>Unlimited</strong><span>Total ∞ · Move ∞</span></div></label>
+                <label class="clock-mode"><input type="radio" name="s-clock-mode" value="2"><div><strong>Move clock</strong><span>Total ∞ · Move limited</span></div></label>
+                <label class="clock-mode"><input type="radio" name="s-clock-mode" value="3"><div><strong>Match clock</strong><span>Total limited · Move ∞</span></div></label>
+                <label class="clock-mode"><input type="radio" name="s-clock-mode" value="4"><div><strong>Full timer</strong><span>Total + Move limited</span></div></label>
+              </div>
+              <div class="clock-inputs">
+                <div class="field" id="s-total-field" hidden><span>Total match time</span><div class="input-unit"><input id="s-total-value" type="number" min="1" step="1" value="30"><select id="s-total-unit"><option value="60">minutes</option><option value="3600">hours</option></select></div></div>
+                <div class="field" id="s-move-field" hidden><span>Per-move time</span><div class="input-unit"><input id="s-move-value" type="number" min="1" step="1" value="60"><select id="s-move-unit"><option value="1">seconds</option><option value="60">minutes</option></select></div></div>
+              </div>
+              <div id="settings-clock-hint" class="clock-hint"></div>
+              <hr class="modal-sep">
+              <h4 class="modal-subtitle">Arena Options <span class="hint">Applies immediately to the live match</span></h4>
+              <div id="settings-options-grid" class="options-grid"></div>
+              <div id="settings-error" class="form-error" role="alert"></div>
+              <div class="modal-actions">
+                <button class="btn btn-ghost" type="button" data-nav="settings" id="settings-reset-live">Refresh</button>
+                <button id="btn-apply-clock" class="btn btn-primary" type="button">Apply Changes</button>
+              </div>
+            </div>
+            <div class="panel">
+              <div class="panel-title">Data &amp; privacy</div>
+              <p class="hint">Persistent records are stored by the server under its data directory; provider calls are appended to <span class="mono">logs/provider_calls.jsonl</span> without API keys. API keys remain in server memory only.</p>
+              <div class="links">
+                <a class="btn btn-ghost btn-sm" href="/api/memory/export" download>Export match memory JSON</a>
+                <button type="button" class="btn btn-danger-ghost btn-sm" id="settings-clear-memory">Clear match memory</button>
+              </div>
+              <p class="hint small" style="margin-top:10px">Match memory is prompt context supplied to future AI prompts, not model training or fine-tuning.</p>
+            </div>
+            <div class="panel">
+              <div class="panel-title">About</div>
+              <dl class="md-kv">
+                <dt>Edition</dt><dd>Chess Arena — full FastAPI arena (server-authoritative)</dd>
+                <dt>Engine</dt><dd>Strict chess engine with authoritative clocks and timeout skipping</dd>
+                <dt>Providers</dt><dd>Ollama, LM Studio, Google Colab / llama-server, Token Harbor, OpenRouter, custom</dd>
+                <dt>Logs</dt><dd><span class="mono">logs/provider_calls.jsonl</span>, event histories, match audit records</dd>
+              </dl>
+            </div>
+          </div>
+        </section>
+
+        <!-- ========================= HELP & DOCUMENTATION ===================== -->
+        <section class="page" id="page-help" data-page="help" hidden>
+          <div class="page-head">
+            <div>
+              <span class="eyebrow">System</span>
+              <h1>Help &amp; Documentation</h1>
+              <p>How the full Chess Arena works, how to connect providers, and what the server edition guarantees.</p>
+            </div>
+            <div class="page-actions"><button type="button" class="btn btn-secondary btn-sm" data-nav="providers">Providers &amp; Models</button></div>
+          </div>
+          <div class="fgrid">
+            <div class="fcard"><div class="ico">AI</div><h3>Any model, any backend</h3><p>Configure White and Black independently with Ollama, LM Studio, Google Colab / llama-server tunnels, Token Harbor, OpenRouter or any OpenAI-compatible endpoint.</p></div>
+            <div class="fcard"><div class="ico">R</div><h3>Honest reasoning effort</h3><p>Effort levels are detected from provider metadata, llama.cpp <span class="mono">/props</span> chat templates and Ollama capabilities. Unknown models stay Auto-only unless you set a clearly-labelled manual override.</p></div>
+            <div class="fcard"><div class="ico">⏱</div><h3>Four clock modes</h3><p>Unlimited; per-move clock; shared match clock (most captured pieces wins at expiry); or both with the move limit capped at ¼ of total time. Dynamic warnings scale with the limit.</p></div>
+            <div class="fcard"><div class="ico">⟳</div><h3>Change rules mid-game</h3><p>Switch modes or adjust limits while a match runs. Elapsed total time is preserved, both AI players are notified in their next context, and an in-flight request is cancelled and resubmitted.</p></div>
+            <div class="fcard"><div class="ico">↶</div><h3>Human-only undo</h3><p>In Human vs AI you can undo your moves repeatedly — even while the AI is thinking. Undo restores a genuine previous position, never refunds match time, and is impossible in AI vs AI.</p></div>
+            <div class="fcard"><div class="ico">🛡</div><h3>Anti-cheat by design</h3><p>Models only propose a move string. The engine validates strict UCI, rejects illegal or wrong-color moves, logs suspicious fields and attempts, and redacts API keys. HTTP move-only channels, hash-chained audit logs and tamper detection live on the server.</p></div>
+          </div>
+          <div class="panel" style="margin-top:16px">
+            <div class="panel-title">Quick start</div>
+            <ol class="steps">
+              <li>Create a virtual environment and install <code>requirements.txt</code> (Python 3.10+).</li>
+              <li>Run <code>python main.py</code> from the <code>work/</code> folder — the browser opens at <span class="mono">http://127.0.0.1:8000</span>.</li>
+              <li>Open AI Players, choose providers and models, test connections, set clocks and options on Match Rules, then start on New Match.</li>
+              <li>Watch the Arena, inspect reasoning on Live Thinking, prompts on Context Inspector, and provider calls on Provider Health.</li>
+            </ol>
+            <div class="provider-tags">
+              <span class="ptag">Ollama · localhost:11434</span>
+              <span class="ptag">LM Studio · localhost:1234</span>
+              <span class="ptag">Colab-Crush tunnel URL</span>
+              <span class="ptag">Token Harbor · tokenharbor.ai/v1</span>
+              <span class="ptag">OpenRouter · openrouter.ai/api/v1</span>
+              <span class="ptag">Custom OpenAI-compatible</span>
+            </div>
+            <p class="hint small" style="margin-top:12px">The static single-file edition at the repository root (<span class="mono">index.html</span>) runs directly from disk or GitHub Pages with a local offline demo and direct-browser AI matches — open Offline Demo in the sidebar to try it.</p>
+            <div class="links">
+              <a class="btn btn-ghost btn-sm" href="https://github.com/boss-defender/Chess_For_Agent" target="_blank" rel="noopener">boss-defender/Chess_For_Agent ↗</a>
+              <a class="btn btn-ghost btn-sm" href="https://github.com/asrafulshaheed-oss/Chess_For_Agent" target="_blank" rel="noopener">asrafulshaheed-oss/Chess_For_Agent ↗</a>
+            </div>
+          </div>
+        </section>
+      </main>
+      <footer>
+        <span>Chess Arena · full arena — server-authoritative chess &amp; AI evaluation lab.</span>
+        <span><a href="https://github.com/boss-defender/Chess_For_Agent" target="_blank" rel="noopener">GitHub</a> · <button type="button" class="inline-link" data-nav="help">Help &amp; Documentation</button></span>
+      </footer>
     </div>
-
-    <!-- ============================ SETTINGS MODAL ========================== -->
-    <div id="settings-modal" class="modal-backdrop" hidden>
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="settings-title">
-        <div class="modal-head">
-          <h3 id="settings-title">Rules &amp; Clocks</h3>
-          <button class="modal-close" type="button" data-close="settings-modal" aria-label="Close">✕</button>
-        </div>
-        <div class="modal-body">
-          <p class="hint">Change time controls mid-match. Elapsed total time is preserved, both AI players are notified with the new limits, and an in-flight AI request is cancelled and resubmitted with the updated context.</p>
-          <div class="clock-modes compact" id="settings-clock-modes" role="radiogroup" aria-label="Change time control mode">
-            <label class="clock-mode"><input type="radio" name="s-clock-mode" value="1"><div><strong>Unlimited</strong><span>Total ∞ · Move ∞</span></div></label>
-            <label class="clock-mode"><input type="radio" name="s-clock-mode" value="2"><div><strong>Move clock</strong><span>Total ∞ · Move limited</span></div></label>
-            <label class="clock-mode"><input type="radio" name="s-clock-mode" value="3"><div><strong>Match clock</strong><span>Total limited · Move ∞</span></div></label>
-            <label class="clock-mode"><input type="radio" name="s-clock-mode" value="4"><div><strong>Full timer</strong><span>Total + Move limited</span></div></label>
-          </div>
-          <div class="clock-inputs">
-            <div class="field" id="s-total-field" hidden>
-              <span>Total match time</span>
-              <div class="input-unit">
-                <input id="s-total-value" type="number" min="1" step="1" value="30">
-                <select id="s-total-unit"><option value="60">minutes</option><option value="3600">hours</option></select>
-              </div>
-            </div>
-            <div class="field" id="s-move-field" hidden>
-              <span>Per-move time</span>
-              <div class="input-unit">
-                <input id="s-move-value" type="number" min="1" step="1" value="60">
-                <select id="s-move-unit"><option value="1">seconds</option><option value="60">minutes</option></select>
-              </div>
-            </div>
-          </div>
-          <div id="settings-clock-hint" class="clock-hint"></div>
-          <hr class="modal-sep">
-          <h4 class="modal-subtitle">Arena Options <span class="hint">Applies immediately to the live match</span></h4>
-          <div id="settings-options-grid" class="options-grid"></div>
-          <div id="settings-error" class="form-error" role="alert"></div>
-          <div class="modal-actions">
-            <button class="btn btn-ghost" type="button" data-close="settings-modal">Cancel</button>
-            <button id="btn-apply-clock" class="btn btn-primary" type="button">Apply Changes</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- =========================== PROMOTION MODAL ========================== -->
-    <div id="promotion-modal" class="modal-backdrop" hidden>
-      <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="promo-title">
-        <div class="modal-head">
-          <h3 id="promo-title">Promote pawn to…</h3>
-          <button class="modal-close" type="button" data-close="promotion-modal" aria-label="Close">✕</button>
-        </div>
-        <div class="modal-body">
-          <div class="promotion-options" id="promotion-options">
-            <button type="button" class="promo-btn" data-promo="q"><span class="promo-piece" data-promo-piece="q"></span><span>Queen</span></button>
-            <button type="button" class="promo-btn" data-promo="r"><span class="promo-piece" data-promo-piece="r"></span><span>Rook</span></button>
-            <button type="button" class="promo-btn" data-promo="b"><span class="promo-piece" data-promo-piece="b"></span><span>Bishop</span></button>
-            <button type="button" class="promo-btn" data-promo="n"><span class="promo-piece" data-promo-piece="n"></span><span>Knight</span></button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ============================= RESULT MODAL =========================== -->
-    <div id="result-modal" class="modal-backdrop" hidden>
-      <div class="modal" role="dialog" aria-modal="true" aria-labelledby="result-title">
-        <div class="modal-head">
-          <h3 id="result-title">Game Over</h3>
-          <button class="modal-close" type="button" data-close="result-modal" aria-label="Close">✕</button>
-        </div>
-        <div class="modal-body">
-          <div id="result-modal-body" class="result-modal-body"></div>
-          <div class="modal-actions">
-            <button class="btn btn-ghost" type="button" data-close="result-modal">View Board</button>
-            <button id="btn-result-pgn" class="btn btn-ghost" type="button">Export PGN</button>
-            <button id="btn-result-new" class="btn btn-primary" type="button">New Match</button>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <!-- ============================ MEMORY MODAL =========================== -->
-    <div id="memory-modal" class="modal-backdrop" hidden>
-      <div class="modal modal-wide" role="dialog" aria-modal="true" aria-labelledby="memory-title">
-        <div class="modal-head">
-          <h3 id="memory-title">Match Memory</h3>
-          <button class="modal-close" type="button" data-close="memory-modal" aria-label="Close">✕</button>
-        </div>
-        <div class="modal-body">
-          <p class="hint">Persistent match records with PGN, moves, comments, final reviews and objectively recorded mistakes/timeouts. Memory context is budgeted and identity-aware; deleting records removes them from future model memory too.</p>
-          <div class="memory-toolbar">
-            <input id="memory-search" type="search" placeholder="Search players, models, openings, result…" aria-label="Search match history">
-            <select id="memory-side" aria-label="Filter by side player kind">
-              <option value="">All sides</option>
-              <option value="ai">AI player involved</option>
-              <option value="human">Human player involved</option>
-            </select>
-            <select id="memory-result" aria-label="Filter by result">
-              <option value="">Any result</option>
-              <option value="1-0">White wins (1-0)</option>
-              <option value="0-1">Black wins (0-1)</option>
-              <option value="1/2-1/2">Draw (½-½)</option>
-            </select>
-            <button id="memory-search-btn" class="btn btn-primary btn-sm" type="button">Search</button>
-            <button id="memory-export" class="btn btn-ghost btn-sm" type="button">Export JSON</button>
-            <button id="memory-clear" class="btn btn-danger-ghost btn-sm" type="button">Clear All</button>
-          </div>
-          <div id="memory-status" class="memory-status"></div>
-          <div class="memory-layout">
-            <div id="memory-list" class="memory-list" aria-live="polite"></div>
-            <div id="memory-detail" class="memory-detail"><div class="memory-empty">Select a match to inspect its full record, reviews, mistakes and PGN.</div></div>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div id="toast-container" class="toast-container" aria-live="polite"></div>
   </div>
+
+  <!-- =========================== SWAP MODEL MODAL ========================= -->
+  <div id="swap-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="swap-title">
+      <div class="modal-head"><h3 id="swap-title">⇄ Swap Model / Provider</h3><button class="modal-close" type="button" data-close="swap-modal" aria-label="Close">✕</button></div>
+      <div class="modal-body">
+        <p class="hint">Change a player's API key, model or provider mid-match — API (Token Harbor / OpenRouter) ↔ local (Ollama / LM Studio) ↔ Google Colab tunnel. The new connection is validated before applying; the board, clocks and history stay unchanged, and an in-flight request for that player is cancelled and resubmitted with the new model.</p>
+        <label class="field"><span>Player to change</span><select id="swap-side"><option value="white">White player</option><option value="black">Black player</option></select></label>
+        <div id="swap-human-note" class="human-note" hidden>This player is Human — choose the AI player.</div>
+        <div id="swap-ai-fields" class="swap-fields">
+          <div class="field-row">
+            <label class="field grow"><span>Provider</span><select id="swap-provider"></select></label>
+            <label class="field grow"><span id="swap-url-label">Base URL</span><input id="swap-base" type="text" spellcheck="false" autocomplete="off"></label>
+          </div>
+          <label class="field"><span>API Key <em id="swap-key-hint" class="hint"></em></span><input id="swap-key" type="password" autocomplete="off" placeholder="Leave blank to keep the current key, or paste a new key"></label>
+          <div class="field-row">
+            <label class="field grow"><span>Model</span><input id="swap-model" list="swap-model-list" type="text" spellcheck="false" autocomplete="off" placeholder="Select or type a model id"></label>
+            <datalist id="swap-model-list"></datalist>
+            <button class="btn btn-ghost btn-sm" id="swap-refresh" type="button">Refresh models</button>
+          </div>
+          <div class="field-row">
+            <label class="field grow"><span>Reasoning effort</span><select id="swap-effort"></select></label>
+            <label class="field checkbox-field"><span>Stream output</span><input id="swap-stream" type="checkbox" checked></label>
+            <button class="btn btn-ghost btn-sm" id="swap-test" type="button">Test connection</button>
+          </div>
+          <div id="swap-result" class="test-result" hidden></div>
+        </div>
+        <div id="swap-error" class="form-error" role="alert"></div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" type="button" data-close="swap-modal">Cancel</button>
+          <button id="swap-apply" class="btn btn-primary" type="button">Test &amp; Apply Swap</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- =========================== PROMOTION MODAL ========================== -->
+  <div id="promotion-modal" class="modal-backdrop" hidden>
+    <div class="modal modal-small" role="dialog" aria-modal="true" aria-labelledby="promo-title">
+      <div class="modal-head"><h3 id="promo-title">Promote pawn to…</h3><button class="modal-close" type="button" data-close="promotion-modal" aria-label="Close">✕</button></div>
+      <div class="modal-body">
+        <div class="promotion-options" id="promotion-options">
+          <button type="button" class="promo-btn" data-promo="q"><span class="promo-piece" data-promo-piece="q"></span><span>Queen</span></button>
+          <button type="button" class="promo-btn" data-promo="r"><span class="promo-piece" data-promo-piece="r"></span><span>Rook</span></button>
+          <button type="button" class="promo-btn" data-promo="b"><span class="promo-piece" data-promo-piece="b"></span><span>Bishop</span></button>
+          <button type="button" class="promo-btn" data-promo="n"><span class="promo-piece" data-promo-piece="n"></span><span>Knight</span></button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============================= RESULT MODAL =========================== -->
+  <div id="result-modal" class="modal-backdrop" hidden>
+    <div class="modal" role="dialog" aria-modal="true" aria-labelledby="result-title">
+      <div class="modal-head"><h3 id="result-title">Game Over</h3><button class="modal-close" type="button" data-close="result-modal" aria-label="Close">✕</button></div>
+      <div class="modal-body">
+        <div id="result-modal-body" class="result-modal-body"></div>
+        <div class="modal-actions">
+          <button class="btn btn-ghost" type="button" data-close="result-modal">View Board</button>
+          <button id="btn-result-pgn" class="btn btn-ghost" type="button">Export PGN</button>
+          <button id="btn-result-new" class="btn btn-primary" type="button">New Match</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
   <script type="module" src="/static/js/app.js"></script>
 </body>
 </html>

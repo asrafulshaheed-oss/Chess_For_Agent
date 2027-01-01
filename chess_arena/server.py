@@ -5,6 +5,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit
@@ -22,7 +23,7 @@ from .config import (
     redact_secrets,
 )
 from .game import GameController, GameError
-from .providers.base import ProviderError
+from .providers.base import ProviderError, summarize_provider_calls
 from .providers.registry import create_provider, provider_defaults, resolve_provider_config
 from .security import SecurityError, sanitize_error_for_client
 
@@ -187,6 +188,13 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
             return JSONResponse(status_code=500, content={"error": "Frontend assets missing."})
         return FileResponse(str(index_path))
 
+    @app.get("/offline", include_in_schema=False)
+    async def offline_demo():
+        offline_path = Path(WEB_DIR).parent / "index.html"
+        if not offline_path.is_file():
+            return JSONResponse(status_code=404, content={"error": "Static offline edition not bundled."})
+        return FileResponse(str(offline_path))
+
     # --------------------------------------------------------------- health
     @app.get("/api/health")
     async def health():
@@ -222,7 +230,12 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
             pconf = resolve_provider_config(data)
         except ConfigError as exc:
             raise HTTPException(status_code=422, detail=str(exc))
-        return pconf, create_provider(pconf)
+        provider = create_provider(pconf)
+        binder = getattr(provider, "bind_call_sink", None)
+        storage = getattr(ctrl, "storage", None)
+        if callable(binder) and storage is not None:
+            binder(storage.append_provider_call)
+        return pconf, provider
 
     @app.post("/api/providers/models")
     async def api_provider_models(payload: dict[str, Any] = Body(default_factory=dict)):
@@ -249,16 +262,45 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
             pconf, provider = _provider_from_payload(payload)
         except HTTPException as exc:
             return JSONResponse(status_code=exc.status_code, content={"ok": False, "error": str(exc.detail)})
+        payload = payload if isinstance(payload, dict) else {}
+        verify_inference = bool(payload.get("verify_inference", False))
+        inference_stream = bool(payload.get("inference_stream", True))
         try:
-            result = await provider.test_connection()
+            inference_timeout = float(payload.get("inference_timeout", 30.0))
+        except (TypeError, ValueError):
+            inference_timeout = 30.0
+        inference_timeout = max(5.0, min(120.0, inference_timeout))
+        try:
+            import inspect
+
+            try:
+                sig = inspect.signature(provider.test_connection)
+                accepts_verify = "verify_inference" in sig.parameters or any(
+                    prm.kind == inspect.Parameter.VAR_KEYWORD for prm in sig.parameters.values()
+                )
+            except (TypeError, ValueError):
+                accepts_verify = False
+            if accepts_verify:
+                result = await provider.test_connection(
+                    verify_inference=verify_inference,
+                    inference_stream=inference_stream,
+                    inference_timeout=inference_timeout,
+                )
+            else:
+                result = await provider.test_connection()
             return {
                 "ok": result.ok,
+                "connection_ok": result.connection_ok,
                 "message": result.message,
                 "latency_ms": result.latency_ms,
                 "models": [m.to_dict() for m in result.models],
                 "capabilities": result.capabilities.to_dict() if result.capabilities else None,
                 "model_found": result.model_found,
                 "verified_layers": result.verified_layers,
+                "statuses": result.statuses,
+                "checks": result.checks,
+                "connection_health": result.connection_health,
+                "inference_health": result.inference_health,
                 "details": result.details,
                 "provider": pconf.provider,
                 "provider_label": PROVIDER_LABELS.get(pconf.provider, pconf.provider),
@@ -266,6 +308,23 @@ def create_app(controller: GameController | None = None, *, manage_lifecycle: bo
             }
         finally:
             await provider.close()
+
+    @app.get("/api/providers/diagnostics")
+    async def api_provider_diagnostics(limit: int = 200):
+        storage = getattr(ctrl, "storage", None)
+        calls: list[dict[str, Any]] = []
+        if storage is not None:
+            try:
+                calls = storage.read_provider_calls(limit=max(1, min(2000, int(limit))))
+            except Exception:  # noqa: BLE001 - diagnostics never break API
+                calls = []
+        return {
+            "ok": True,
+            "calls": calls,
+            "summary": summarize_provider_calls(calls),
+            "provider_calls_log": str(getattr(storage, "provider_calls_path", "logs/provider_calls.jsonl")),
+            "generated_at": time.time(),
+        }
 
     @app.post("/api/providers/capabilities")
     async def api_provider_capabilities(payload: dict[str, Any] = Body(default_factory=dict)):

@@ -32,6 +32,11 @@ let localOptions = {};
 let memoryMatches = [];
 let memorySelected = null;
 let audioCtx = null;
+let activeNav = "play";
+let spectateMatches = null;
+let historyMatches = null;
+let historySelected = null;
+let historyBoard = null;
 
 const els = { white: null, black: null };
 const sideKind = { white: "ai", black: "ai" };
@@ -242,7 +247,7 @@ function timeStr(ts) {
   }
 }
 
-function toast(message, kind = "", ttl = 4500) {
+function toast(message, kind = "", ttl = 4000) {
   const container = $("toast-container");
   if (!container) return;
   const el = document.createElement("div");
@@ -261,6 +266,8 @@ function openModal(id) {
   if (el) el.hidden = false;
 }
 function closeModal(id) {
+  if (id === "settings-modal" && currentWorkPage === "settings") return;
+  if (id === "memory-modal" && currentWorkPage === "ai-memory") return;
   const el = $(id);
   if (el) el.hidden = true;
 }
@@ -494,6 +501,7 @@ function setKind(side, kind) {
   for (const b of e.segBtns) b.classList.toggle("active", b.dataset.kind === kind);
   e.aiFields.hidden = kind !== "ai";
   e.humanFields.hidden = kind !== "human";
+  if (typeof syncWorkGameMode === "function") syncWorkGameMode();
 }
 
 function collectPlayer(side) {
@@ -620,20 +628,14 @@ function makeClockControls(cfg) {
 
 // ------------------------------------------------------------ setup / views
 function showSetup() {
-  $("setup-view").hidden = false;
-  $("game-view").hidden = true;
-  $("btn-settings").hidden = true;
-  $("btn-new-match").hidden = true;
   closeModal("result-modal");
   state = null;
   clockBase = null;
+  navigateWork("new-match");
 }
 
 function showGameView() {
-  $("setup-view").hidden = true;
-  $("game-view").hidden = false;
-  $("btn-settings").hidden = false;
-  $("btn-new-match").hidden = false;
+  navigateWork("arena");
 }
 
 async function loadProviders() {
@@ -693,6 +695,31 @@ function initSetup() {
   writeOptionsTo("setup", savedOptions);
   writeOptionsTo("settings", savedOptions);
   applyLocalOptions(savedOptions);
+  document.querySelectorAll('input[name="setup-game-mode"]').forEach((r) =>
+    r.addEventListener("change", () => {
+      if (r.value === "ai_vs_ai") {
+        setKind("white", "ai");
+        setKind("black", "ai");
+      } else if (r.value === "human_vs_ai") {
+        if (sideKind.white !== "human" && sideKind.black !== "human") {
+          setKind("white", "human");
+          setKind("black", "ai");
+        }
+      }
+      syncWorkGameMode();
+    })
+  );
+  for (const side of ["white", "black"]) {
+    const panel = $(`${side}-setup`);
+    if (!panel) continue;
+    const refresh = () => {
+      if (currentWorkPage === "new-match") renderNewMatchSummary();
+      if (currentWorkPage === "providers") renderProvidersWork();
+    };
+    panel.addEventListener("input", refresh);
+    panel.addEventListener("change", refresh);
+  }
+  syncWorkGameMode();
 }
 
 async function startGame() {
@@ -750,6 +777,7 @@ async function startGame() {
     applyLocalOptions(options);
     const started = await api("/api/game/start", { method: "POST", body: {} });
     setState(started.state);
+    navigateWork("arena");
     toast("Game started.", "ok");
   } catch (err) {
     errEl.textContent = err.message;
@@ -1002,6 +1030,7 @@ function renderStrips() {
     const metaEl = strip.querySelector(".strip-meta");
     const capEl = strip.querySelector(".strip-captures");
     const badgeEl = strip.querySelector(".strip-badge");
+    const timeoutEl = strip.querySelector(".timeout-chip");
     const dots = strip.querySelector(".thinking-dots");
     nameEl.textContent = player.display_name || (isAi ? player.model : "Human") || cap(side);
     metaEl.innerHTML = "";
@@ -1060,9 +1089,49 @@ function renderStrips() {
       badgeEl.textContent = isAi ? "To move" : "Your move";
     }
     const tc = Number(player.timeout_count || 0);
-    if (tc > 0) {
-      badgeEl.hidden = false;
-      badgeEl.textContent = (badgeEl.textContent ? badgeEl.textContent + " · " : "") + `⏱ ${tc}`;
+    if (timeoutEl) {
+      timeoutEl.hidden = tc <= 0;
+      timeoutEl.textContent = tc > 0 ? `⏱ ${tc} timeout${tc === 1 ? "" : "s"}` : "";
+      timeoutEl.title = tc > 0 ? `${cap(side)} has used ${tc} move-time skip${tc === 1 ? "" : "s"}` : "";
+    }
+  }
+}
+
+function updateStripClocks(c) {
+  if (!state) return;
+  for (const side of ["white", "black"]) {
+    const el = $(`${side}-strip-clock`);
+    if (!el) continue;
+    const strip = $(`strip-${side}`);
+    const active = state.state === "running" && state.active_side === side;
+    el.classList.remove("warning", "danger");
+    let text = "∞";
+    let pct = 1;
+    let rem = null;
+    if (c.total_limit !== null && c.total_limit !== undefined) {
+      rem = Math.max(0, c.remaining_total ?? 0);
+      pct = c.total_limit > 0 ? rem / c.total_limit : 0;
+      text = fmtClock(rem);
+    } else if (c.move_limit !== null && c.move_limit !== undefined) {
+      const moveRem = Math.max(0, c.remaining_move ?? 0);
+      if (active) {
+        rem = moveRem;
+        pct = c.move_limit > 0 ? moveRem / c.move_limit : 0;
+        text = fmtClock(moveRem);
+      } else {
+        text = fmtClock(c.move_limit);
+      }
+    }
+    if (rem !== null && state.state === "running") {
+      if (rem <= 5 || pct <= 0.04) el.classList.add("danger");
+      else if (rem <= 20 || pct <= 0.15) el.classList.add("warning");
+    }
+    el.textContent = text;
+    el.title = `${cap(side)} clock`;
+    if (strip) {
+      const player = (state.players && state.players[side]) || {};
+      const tc = Number(player.timeout_count || 0);
+      strip.classList.toggle("has-timeout", tc > 0);
     }
   }
 }
@@ -1093,7 +1162,7 @@ function renderActivity() {
   if (body) body.hidden = !activityOpen;
   if (toggle) {
     toggle.setAttribute("aria-expanded", String(activityOpen));
-    toggle.textContent = activityOpen ? "👁 Hide Thinking / Activity" : "👁 Open Thinking / Activity";
+    toggle.textContent = activityOpen ? "Hide Think" : "Open Think";
   }
   const act = currentActivity || (state && state.activity) || null;
   const meta = $("activity-meta");
@@ -1151,16 +1220,23 @@ function ctxMoveText(mv) {
 function renderContextInspector() {
   const panel = $("ai-context-panel");
   if (!panel) return;
-  panel.hidden = !state;
-  if (!state) return;
+  panel.hidden = false;
   const body = $("context-body");
   const toggle = $("btn-context-toggle");
   if (body) body.hidden = !contextOpen;
   if (toggle) {
     toggle.setAttribute("aria-expanded", String(contextOpen));
-    toggle.textContent = contextOpen ? "🔍 Hide AI Context" : "🔍 Open AI Context";
+    toggle.textContent = contextOpen ? "Hide AI Context" : "Open AI Context";
   }
   if (!contextOpen) return;
+  if (!state) {
+    const summary = $("context-summary"), fields = $("context-fields"), promptEl = $("context-prompt"), sysEl = $("context-system");
+    if (summary) summary.textContent = "No active match. Start a match on New Match to inspect the exact context transmitted to each model — board snapshot, legal moves, clocks, event history and prompt.";
+    if (fields) fields.textContent = "";
+    if (promptEl) promptEl.textContent = "";
+    if (sysEl) sysEl.textContent = "";
+    return;
+  }
   const player = (state.players && state.players[contextSide]) || null;
   const summary = $("context-summary");
   const fields = $("context-fields");
@@ -1267,6 +1343,7 @@ function renderClocks(c) {
     $("move-clock-sub").textContent = `Elapsed ${fmtDuration(c.elapsed_move)} · Limit ${fmtDuration(c.move_limit)}`;
     $("move-clock-bar").style.width = `${Math.max(0, Math.min(100, pct * 100))}%`;
   }
+  updateStripClocks(c);
 }
 
 function renderClocksInterpolated() {
@@ -1297,6 +1374,780 @@ function timeoutSummaryText(st) {
   const w = (ps.white && ps.white.timeout_count) || 0;
   const b = (ps.black && ps.black.timeout_count) || 0;
   return `Timeouts: White ${w} · Black ${b}`;
+}
+
+// ------------------------------------------------------ navigation & views
+const WORK_PAGE_NAMES = ["arena", "new-match", "ai-players", "providers", "match-rules", "history", "analytics", "ai-memory", "live-thinking", "context", "provider-health", "settings", "help"];
+let currentWorkPage = null;
+let workDiagnostics = null;
+let analyticsLoaded = false;
+let workMonitorTab = "live-thinking";
+
+function workPageFromHash() {
+  const raw = (location.hash || "").replace(/^#\/?/, "").trim();
+  return WORK_PAGE_NAMES.includes(raw) ? raw : "new-match";
+}
+function escapeHtmlText(v) {
+  return String(v === null || v === undefined ? "" : v).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+function setNavActive(name) {
+  activeNav = name;
+  document.querySelectorAll(".sidebar .nav-item[data-nav]").forEach((el) => {
+    const active = el.dataset.nav === name;
+    el.classList.toggle("active", active);
+    if (active) el.setAttribute("aria-current", "page");
+    else el.removeAttribute("aria-current");
+  });
+}
+function updateNavStatus() {
+  const pill = $("nav-status");
+  const text = $("nav-status-text");
+  if (pill) pill.classList.remove("busy");
+  if (!text) return;
+  if (!state || state.state === "idle") text.textContent = "Idle";
+  else if (state.state === "running") {
+    const side = state.active_side || state.turn || "white";
+    text.textContent = `${cap(side)} to move`;
+    if (pill) pill.classList.add("busy");
+  } else if (state.state === "paused") text.textContent = "Paused";
+  else if (state.state === "finished") text.textContent = "Finished";
+  else text.textContent = cap(state.state);
+}
+function showOnlyView(name) {
+  for (const el of document.querySelectorAll("main .page")) {
+    el.hidden = el.dataset.page !== name;
+  }
+  currentWorkPage = name;
+  setNavActive(name);
+}
+function renderNewMatchSummary() {
+  for (const side of ["white", "black"]) {
+    const kindEl = $(`wm-${side}-kind`);
+    const modelEl = $(`wm-${side}-model`);
+    const kind = sideKind[side];
+    if (kindEl) kindEl.textContent = kind === "human" ? "Human player" : "AI Model";
+    if (modelEl) {
+      if (kind === "human") modelEl.textContent = "Plays directly on the board";
+      else {
+        const e = els[side];
+        const prov = e && e.provider ? e.provider.value : "";
+        const meta = provMeta.get(prov);
+        const label = meta ? meta.label : prov || "provider";
+        const model = e && e.model ? (e.model.value || "no model selected") : "—";
+        const effort = e && e.effort ? (e.effort.value || "auto") : "auto";
+        modelEl.textContent = `${label} · ${model} · effort ${effort}`;
+      }
+    }
+  }
+  const clock = setupClock ? setupClock.update() : null;
+  const labels = { 1: "Unlimited", 2: "Move clock", 3: "Match clock", 4: "Full timer" };
+  if (clock) {
+    const cs = $("wm-clock-summary"), cm = $("wm-clock-meta");
+    if (cs) cs.textContent = labels[clock.mode] || "Unlimited";
+    if (cm) {
+      const tp = clock.total_limit === null ? "∞" : fmtDuration(clock.total_limit);
+      const mp = clock.move_limit === null ? "∞" : fmtDuration(clock.move_limit);
+      cm.textContent = `Total ${tp} · Move ${mp}${clock.valid ? "" : " · invalid"}`;
+    }
+  }
+  const os = $("wm-options-summary");
+  if (os) {
+    try {
+      const opts = readOptionsFrom("setup");
+      const on = Object.keys(opts).filter((k) => opts[k] === true).length;
+      const total = OPTION_DEFS.filter((d) => d.type === "bool").length;
+      os.textContent = `${on} of ${total} enabled`;
+    } catch (e) { os.textContent = "—"; }
+  }
+}
+function syncWorkGameMode() {
+  const isHumanW = sideKind.white === "human", isHumanB = sideKind.black === "human";
+  const val = isHumanW && isHumanB ? "human_vs_human" : (isHumanW || isHumanB ? "human_vs_ai" : "ai_vs_ai");
+  const radios = [...document.querySelectorAll('input[name="setup-game-mode"]')];
+  radios.forEach((r) => { r.checked = r.value === val; });
+  const hint = $("setup-mode-hint");
+  if (hint) {
+    if (val === "human_vs_human") { hint.textContent = "Human vs Human is not supported — keep at least one AI player."; hint.style.color = "var(--danger-text)"; }
+    else if (val === "human_vs_ai") { hint.textContent = `Human vs AI — you play ${isHumanW ? "White" : "Black"}; human undo is available for your moves.`; hint.style.color = ""; }
+    else { hint.textContent = "AI vs AI — both sides are models; undo is disabled."; hint.style.color = ""; }
+  }
+  if (currentWorkPage === "new-match") renderNewMatchSummary();
+  if (currentWorkPage === "providers") renderProvidersWork();
+}
+function renderProvidersWork() {
+  for (const side of ["white", "black"]) {
+    const kind = sideKind[side];
+    const k = $(`wp-${side}-kind`), m = $(`wp-${side}-model`);
+    if (k) k.textContent = kind === "human" ? "Human player" : "AI Model";
+    if (m) {
+      if (kind === "human") m.textContent = "Plays directly on the board";
+      else {
+        const e = els[side];
+        const prov = e && e.provider ? e.provider.value : "";
+        const meta = provMeta.get(prov);
+        m.textContent = `${meta ? meta.label : prov} · ${e && e.model ? (e.model.value || "no model selected") : "—"} · effort ${e && e.effort ? (e.effort.value || "auto") : "auto"}`;
+      }
+    }
+  }
+  if (workDiagnostics) {
+    const sum = $("wp-health-summary");
+    if (sum) {
+      const summary = workDiagnostics.summary || [];
+      const failing = summary.filter((r) => r.lifecycle === "failed" || r.lifecycle === "degraded").length;
+      sum.textContent = summary.length ? `${summary.length} model(s) tracked · ${failing} failing` : "No calls yet";
+    }
+  }
+}
+async function loadProviderHealth() {
+  const sum = $("wh-summary"), cards = $("wh-cards"), callsEl = $("wh-calls"), countEl = $("wh-count");
+  if (cards) cards.innerHTML = '<div class="diag-empty">Loading provider diagnostics…</div>';
+  try {
+    const data = await api("/api/providers/diagnostics?limit=200");
+    workDiagnostics = data;
+    const summary = data.summary || [];
+    const calls = data.calls || [];
+    if (sum) {
+      const ok = summary.reduce((n, r) => n + (r.successes || 0), 0);
+      const fail = summary.reduce((n, r) => n + (r.failures || 0), 0);
+      const retries = summary.reduce((n, r) => n + (r.retries || 0), 0);
+      const intr = summary.reduce((n, r) => n + (r.streaming_interruptions || 0), 0);
+      sum.textContent = `${ok} successes · ${retries} retries · ${fail} failures · ${intr} streaming interruptions`;
+    }
+    if (cards) {
+      if (!summary.length) {
+        cards.innerHTML = '<div class="diag-empty">No provider calls recorded yet. Run a connection test on AI Players or start a match; transient retries and inference probes are tracked separately from connection health.</div>';
+      } else {
+        cards.innerHTML = summary.map((h) => {
+          const lifecycle = h.lifecycle || "idle";
+          const badge = lifecycle === "failed" ? "danger" : lifecycle === "degraded" || lifecycle === "recovering" ? "warning" : "success";
+          return `<div class="diag-card">
+            <div class="diag-card-head"><strong>${escapeHtmlText(h.provider)} · ${escapeHtmlText(h.model || "—")}</strong><span class="badge ${badge}">${escapeHtmlText(lifecycle)}</span></div>
+            <div class="diag-endpoint mono">${escapeHtmlText(h.endpoint || "—")}</div>
+            <div class="diag-chips"><span class="badge neutral">${h.calls || 0} calls</span><span class="badge ${h.failures ? "warning" : "success"}">${h.successes || 0} ok / ${h.failures || 0} failed</span><span class="badge neutral">recovery: ${escapeHtmlText(h.recovery_status || "unknown")}</span></div>
+            <div class="diag-metrics">
+              <span>Calls <b class="mono">${h.calls || 0}</b></span><span>Retries <b class="mono">${h.retry_count || 0}</b></span>
+              <span>Avg latency <b class="mono">${h.latency_ms_avg != null ? h.latency_ms_avg + " ms" : "—"}</b></span><span>TTFT avg <b class="mono">${h.ttft_ms_avg != null ? h.ttft_ms_avg + " ms" : "—"}</b></span>
+              <span>Stream interruptions <b class="mono">${h.streaming_interruptions || 0}</b></span><span>Lifecycle <b>${escapeHtmlText(lifecycle)}</b></span>
+            </div>
+            <div class="diag-last">Last success: <span class="mono">${escapeHtmlText(h.last_success || "—")}</span> · Last failure: <span class="mono">${escapeHtmlText(h.last_failure || "—")}</span>${h.last_error_category ? ` · Error category: <b>${escapeHtmlText(h.last_error_category)}</b>` : ""}</div>
+          </div>`;
+        }).join("");
+      }
+    }
+    if (countEl) countEl.textContent = String(calls.length);
+    if (callsEl) callsEl.textContent = calls.map((c) => JSON.stringify(c)).join("\n") || "No provider call records yet.";
+    const sideStatus = $("sidebar-provider-status");
+    if (sideStatus) sideStatus.textContent = summary.length ? `Providers: ${summary.length} tracked · ${summary.filter((r) => r.lifecycle === "failed" || r.lifecycle === "degraded").length} failing` : "Server edition · provider calls logged";
+    if (currentWorkPage === "providers") renderProvidersWork();
+  } catch (err) {
+    if (cards) cards.innerHTML = `<div class="diag-empty">Could not load provider diagnostics: ${escapeHtmlText(err.message)}</div>`;
+    if (sum) sum.textContent = "Diagnostics unavailable.";
+  }
+}
+function renderAnalyticsFromRecords(records) {
+  const summary = $("analytics-summary"), body = $("analytics-body");
+  if (!summary || !body) return;
+  summary.innerHTML = "";
+  body.innerHTML = "";
+  let totalPlies = 0, totalDur = 0, totalMistakes = 0;
+  const ids = new Map();
+  for (const rec of records) {
+    const res = rec.result || {};
+    let winner = res.winner;
+    if (winner === "w") winner = "white";
+    if (winner === "b") winner = "black";
+    totalPlies += Array.isArray(rec.moves) ? rec.moves.length : 0;
+    totalDur += Number(rec.duration_s || 0);
+    totalMistakes += (rec.key_mistakes || []).length;
+    for (const side of ["white", "black"]) {
+      const p = rec[side] || {};
+      const name = p.name || p.display_name || p.model || (p.kind === "human" ? "Human" : side);
+      const key = p.identity_key || (p.kind === "human" ? "human" : `${p.provider || ""}:${p.model || name}`).toLowerCase();
+      if (!ids.has(key)) ids.set(key, { name, provider: p.kind === "human" ? "human" : (p.provider || ""), games: 0, wins: 0, losses: 0, draws: 0, illegal: 0, timeouts: 0, providerErrors: 0, parsing: 0, respSum: 0, respN: 0 });
+      const row = ids.get(key);
+      row.games++;
+      if (!winner) row.draws++; else if (winner === side) row.wins++; else row.losses++;
+      const st = (rec.stats && rec.stats[side]) || {};
+      row.illegal += Number(st.illegal_attempts || 0);
+      row.timeouts += Number(st.timeouts || 0);
+      row.providerErrors += Number(st.provider_errors || 0);
+      row.parsing += Number(st.parsing_failures || 0);
+      if (st.avg_response_ms != null && Number.isFinite(Number(st.avg_response_ms))) { row.respSum += Number(st.avg_response_ms); row.respN++; }
+    }
+  }
+  const avgDur = records.length ? totalDur / records.length : 0;
+  const cards = [
+    ["Saved matches", String(records.length), records.length ? "Completed games stored by the server" : "Finish a match to populate analytics"],
+    ["Accepted plies", String(totalPlies), "Across all saved matches"],
+    ["Average duration", records.length ? fmtDuration(avgDur) : "—", "From recorded results"],
+    ["Recorded incidents", String(totalMistakes), "Rejected moves, timeouts, provider errors"],
+  ];
+  for (const [label, value, sub] of cards) {
+    const c = memEl("div", "analytics-card");
+    c.append(memEl("div", "ac-label", label), memEl("div", "ac-value", value), memEl("div", "ac-sub", sub));
+    summary.appendChild(c);
+  }
+  if (!records.length) {
+    const p = memEl("div", "analytics-panel");
+    p.appendChild(memEl("div", "memory-empty", "No saved matches yet. Finish an AI match and its players, latency and recorded mistakes will be aggregated here."));
+    const btn = memEl("button", "btn btn-primary btn-sm", "Start a match");
+    btn.type = "button";
+    btn.addEventListener("click", () => navigateWork("new-match"));
+    p.appendChild(btn);
+    body.appendChild(p);
+    return;
+  }
+  const rows = [...ids.values()].sort((a, b) => b.games - a.games || b.wins - a.wins);
+  const panel1 = memEl("div", "analytics-panel");
+  panel1.appendChild(memEl("div", "panel-title", "Player & model performance"));
+  let html = '<table class="analytics-table"><thead><tr><th>Identity</th><th>Provider</th><th class="num">Games</th><th class="num">W-L-D</th><th class="num">Win %</th><th class="num">Avg response</th><th class="num">Illegal</th><th class="num">Timeouts</th><th class="num">Provider err</th></tr></thead><tbody>';
+  for (const r of rows) {
+    const winPct = r.games ? Math.round((r.wins / r.games) * 100) : 0;
+    const avgResp = r.respN ? Math.round(r.respSum / r.respN) + " ms" : "—";
+    html += `<tr><td>${escapeHtmlText(r.name)}</td><td>${escapeHtmlText(r.provider)}</td><td class="num">${r.games}</td><td class="num">${r.wins}-${r.losses}-${r.draws}</td><td class="num">${winPct}%</td><td class="num">${escapeHtmlText(avgResp)}</td><td class="num">${r.illegal}</td><td class="num">${r.timeouts}</td><td class="num">${r.providerErrors}</td></tr>`;
+  }
+  html += "</tbody></table>";
+  panel1.innerHTML += html;
+  body.appendChild(panel1);
+  const withResp = rows.filter((r) => r.respN > 0 && r.respSum / r.respN > 0).sort((a, b) => (b.respSum / b.respN) - (a.respSum / a.respN));
+  const panel2 = memEl("div", "analytics-panel");
+  panel2.appendChild(memEl("div", "panel-title", "Average model response latency"));
+  if (!withResp.length) panel2.appendChild(memEl("div", "memory-empty small", "No response latency recorded for saved matches yet."));
+  else {
+    const max = Math.max(...withResp.map((r) => r.respSum / r.respN));
+    for (const r of withResp) {
+      const avg = r.respSum / r.respN;
+      const bar = memEl("div", "bar-row");
+      bar.appendChild(memEl("span", "", r.name));
+      const track = memEl("div", "bar-track"), fill = memEl("div", "bar-fill");
+      fill.style.width = Math.max(4, Math.round((avg / max) * 100)) + "%";
+      track.appendChild(fill);
+      bar.append(track, memEl("span", "mono", Math.round(avg) + " ms"));
+      panel2.appendChild(bar);
+    }
+  }
+  body.appendChild(panel2);
+  const panel3 = memEl("div", "analytics-panel");
+  panel3.appendChild(memEl("div", "panel-title", "Recent matches"));
+  let rh = '<table class="analytics-table"><thead><tr><th>Date</th><th>Players</th><th>Result</th><th class="num">Plies</th><th class="num">Duration</th><th class="num">Mistakes</th></tr></thead><tbody>';
+  for (const rec of records.slice(-8).reverse()) {
+    const res = rec.result || {};
+    rh += `<tr><td class="mono">${escapeHtmlText(rec.finished_at || rec.saved_at ? fmtDate(rec.finished_at || rec.saved_at) : "—")}</td><td>${escapeHtmlText(playerLabelFor(rec, "white") + " vs " + playerLabelFor(rec, "black"))}</td><td>${escapeHtmlText(res.text || res.result_text || "—")}</td><td class="num">${(rec.moves || []).length}</td><td class="num">${escapeHtmlText(rec.duration_s != null ? fmtDuration(rec.duration_s) : "—")}</td><td class="num">${(rec.key_mistakes || []).length}</td></tr>`;
+  }
+  rh += "</tbody></table>";
+  panel3.innerHTML += rh;
+  body.appendChild(panel3);
+}
+async function renderWorkAnalytics() {
+  const summary = $("analytics-summary"), body = $("analytics-body");
+  if (!summary || !body) return;
+  summary.innerHTML = "";
+  body.innerHTML = '<div class="analytics-panel"><div class="memory-empty">Loading saved match analytics…</div></div>';
+  try {
+    const data = await api("/api/memory/search?limit=500");
+    analyticsLoaded = true;
+    renderAnalyticsFromRecords(data.matches || []);
+  } catch (err) {
+    summary.innerHTML = "";
+    body.innerHTML = `<div class="analytics-panel"><div class="memory-empty">Could not load analytics: ${escapeHtmlText(err.message)}</div></div>`;
+  }
+}
+function prepareSettingsPage() {
+  const modal = $("settings-modal");
+  if (modal) modal.hidden = false;
+  const note = $("settings-live-note"), btn = $("btn-apply-clock");
+  if (state && state.state !== "idle") {
+    const c = state.clock || {};
+    if (settingsClock) settingsClock.setFromLimits(c.total_limit, c.move_limit, c.mode || 1);
+    writeOptionsTo("settings", state.options || localOptions);
+    if (note) note.textContent = "Change time controls mid-match. Elapsed total time is preserved, both AI players are notified with the new limits, and an in-flight AI request is cancelled and resubmitted with the updated context.";
+    if (btn) btn.disabled = false;
+  } else {
+    if (note) note.textContent = "No active match. Start a match on New Match to change live clocks and options here; default clock and options can be edited on Match Rules.";
+    if (btn) btn.disabled = true;
+  }
+  const err = $("settings-error");
+  if (err) err.textContent = "";
+}
+function selectWorkMonitor(tab, shouldScroll) {
+  if (!["live-thinking", "context", "provider-health"].includes(tab)) tab = "live-thinking";
+  workMonitorTab = tab;
+  document.querySelectorAll("[data-monitor-tab]").forEach((b) => b.classList.toggle("active", b.dataset.monitorTab === tab));
+  document.querySelectorAll("[data-monitor-pane]").forEach((p) => { p.hidden = p.dataset.monitorPane !== tab; });
+  const panelId = { "live-thinking": "activity-panel", context: "ai-context-panel", "provider-health": "wh-panel" }[tab];
+  const panel = $(panelId);
+  if (panel) panel.hidden = false;
+  if (tab === "live-thinking") { activityOpen = true; renderActivity(); }
+  else if (tab === "context") { contextOpen = true; renderContextInspector(); }
+  else loadProviderHealth();
+  if (shouldScroll) {
+    const m = $("arena-monitor");
+    if (m && m.scrollIntoView) m.scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+}
+async function showWorkPage(name) {
+  if (!WORK_PAGE_NAMES.includes(name)) name = "new-match";
+  showOnlyView(name);
+  const arenaEmpty = $("arena-empty");
+  if (arenaEmpty) arenaEmpty.hidden = !!(state && state.state && state.state !== "idle");
+  const memoryModal = $("memory-modal"), settingsModal = $("settings-modal");
+  if (memoryModal) memoryModal.hidden = name !== "ai-memory";
+  if (settingsModal) settingsModal.hidden = name !== "settings";
+  const monitorActive = name === "arena" && !!(state && state.state && state.state !== "idle");
+  const monitorEl = $("arena-monitor");
+  if (monitorEl) monitorEl.hidden = !monitorActive;
+  const panelCfgs = [
+    { id: "activity-panel", page: "live-thinking", mount: "arena-mount-thinking" },
+    { id: "ai-context-panel", page: "context", mount: "arena-mount-context" },
+    { id: "wh-panel", page: "provider-health", mount: "arena-mount-health" },
+  ];
+  for (const cfg of panelCfgs) {
+    const el = $(cfg.id);
+    if (!el) continue;
+    if (!el._home) el._home = el.parentElement;
+    if (monitorActive) {
+      const m = $(cfg.mount);
+      if (m && el.parentElement !== m) m.appendChild(el);
+      el.hidden = false;
+    } else if (name === cfg.page) {
+      if (el._home && el.parentElement !== el._home) el._home.appendChild(el);
+      el.hidden = false;
+    } else {
+      if (el._home && el.parentElement !== el._home) el._home.appendChild(el);
+      el.hidden = true;
+    }
+  }
+  if (monitorActive) {
+    selectWorkMonitor(workMonitorTab || "live-thinking", false);
+  } else {
+    if (name === "live-thinking") { activityOpen = true; renderActivity(); }
+    if (name === "context") { contextOpen = true; renderContextInspector(); }
+    if (name === "provider-health") loadProviderHealth();
+  }
+  if (name === "new-match") renderNewMatchSummary();
+  if (name === "providers") { renderProvidersWork(); loadProviderHealth(); }
+  if (name === "history") { closeHistoryDetail(); loadHistoryView(); }
+  if (name === "analytics") renderWorkAnalytics();
+  if (name === "ai-memory") { openMemoryEmbedded(); }
+  if (name === "settings") prepareSettingsPage();
+  const shell = $("app-shell");
+  if (shell) shell.classList.remove("sidebar-open");
+  const menuBtn = $("btn-menu");
+  if (menuBtn) menuBtn.setAttribute("aria-expanded", "false");
+  updateNavStatus();
+  updateSidebarMatchCount();
+}
+function navigateWork(name, opts) {
+  const target = WORK_PAGE_NAMES.includes(name) ? name : "new-match";
+  if (!opts || !opts.fromHash) {
+    const want = "#/" + target;
+    if (location.hash !== want) {
+      try { history.pushState(null, "", want); } catch (e) { location.hash = want; }
+    }
+  }
+  showWorkPage(target);
+  if (!opts || !opts.keepScroll) window.scrollTo({ top: 0, behavior: "auto" });
+}
+function updateSidebarMatchCount() {
+  const el = $("sidebar-match-count");
+  if (!el) return;
+  api("/api/memory/search?limit=1").then((d) => {
+    const n = d.total !== undefined ? d.total : (d.matches || []).length;
+    el.textContent = `${n} saved match${n === 1 ? "" : "s"}`;
+  }).catch(() => {});
+}
+function setSidebarCollapsedWork(collapsed) {
+  const shell = $("app-shell");
+  if (!shell) return;
+  shell.classList.toggle("collapsed", !!collapsed);
+  try { localStorage.setItem("chessArenaSidebarCollapsed", collapsed ? "1" : "0"); } catch (e) { /* ignore */ }
+}
+function bindWorkShell() {
+  document.querySelectorAll("[data-nav]").forEach((el) => {
+    if (el.dataset.navBound) return;
+    if (el.id === "btn-new-match" || el.id === "btn-settings" || el.id === "btn-memory") return;
+    el.dataset.navBound = "1";
+    el.addEventListener("click", (ev) => {
+      if (el.tagName === "A" && el.getAttribute("href")) ev.preventDefault();
+      navigateWork(el.dataset.nav);
+    });
+  });
+  const collapse = $("btn-sidebar-collapse");
+  if (collapse) {
+    collapse.addEventListener("click", () => {
+      const shell = $("app-shell");
+      setSidebarCollapsedWork(!(shell && shell.classList.contains("collapsed")));
+    });
+    try { if (localStorage.getItem("chessArenaSidebarCollapsed") === "1") setSidebarCollapsedWork(true); } catch (e) { /* ignore */ }
+  }
+  const menu = $("btn-menu"), scrim = $("sidebar-scrim"), shell = $("app-shell");
+  if (menu && shell) menu.addEventListener("click", () => {
+    const open = !shell.classList.contains("sidebar-open");
+    shell.classList.toggle("sidebar-open", open);
+    menu.setAttribute("aria-expanded", String(open));
+  });
+  if (scrim && shell) scrim.addEventListener("click", () => {
+    shell.classList.remove("sidebar-open");
+    if (menu) menu.setAttribute("aria-expanded", "false");
+  });
+  document.querySelectorAll("[data-monitor-tab]").forEach((btn) => {
+    btn.addEventListener("click", () => selectWorkMonitor(btn.dataset.monitorTab, false));
+  });
+  const whRefresh = $("wh-refresh");
+  if (whRefresh) whRefresh.addEventListener("click", loadProviderHealth);
+  const clearMem = $("settings-clear-memory");
+  if (clearMem) clearMem.addEventListener("click", async () => {
+    if (!window.confirm("Clear ALL saved match records, reviews and comments? This cannot be undone.")) return;
+    try {
+      const data = await api("/api/memory", { method: "DELETE", body: {} });
+      if (data && data.state) setState(data.state);
+      toast(`Cleared ${data.cleared ?? 0} match record(s).`, "ok");
+      updateSidebarMatchCount();
+    } catch (err) { toast(err.message, "error", 5000); }
+  });
+  const refreshSettings = $("settings-reset-live");
+  if (refreshSettings) refreshSettings.addEventListener("click", () => prepareSettingsPage());
+  window.addEventListener("hashchange", () => {
+    const p = workPageFromHash();
+    if (p !== currentWorkPage) navigateWork(p, { fromHash: true });
+  });
+  window.addEventListener("popstate", () => {
+    const p = workPageFromHash();
+    if (p !== currentWorkPage) navigateWork(p, { fromHash: true });
+  });
+}
+async function openMemoryEmbedded() {
+  const modal = $("memory-modal");
+  if (!modal) return;
+  modal.hidden = false;
+  $("memory-status").textContent = "Loading match history…";
+  await refreshMemoryList();
+}
+
+function sideInfoFor(rec, side) {
+  if (!rec) return {};
+  if (rec.players && rec.players[side]) return rec.players[side];
+  return rec[side] || {};
+}
+function playerLabelFor(rec, side) {
+  const p = sideInfoFor(rec, side);
+  if (p.kind === "human") return p.name || p.display_name || "Human";
+  return p.display_name || p.name || p.model || cap(side);
+}
+function playerSubFor(rec, side) {
+  const p = sideInfoFor(rec, side);
+  if (p.kind === "human") return "Human";
+  return [p.provider_label || p.provider, p.model].filter(Boolean).join(" · ") || "AI";
+}
+function lastMoveText(rec) {
+  if (rec && Array.isArray(rec.history) && rec.history.length) {
+    const m = rec.history[rec.history.length - 1];
+    return `Last move: ${m.san || m.uci || "—"}`;
+  }
+  const detail = rec && rec.moves_detail;
+  if (Array.isArray(detail) && detail.length) {
+    const m = detail[detail.length - 1];
+    return `Last move: ${m.san || m.uci || "—"}`;
+  }
+  const moves = (rec && rec.moves) || [];
+  return moves.length ? `Last move: ${moves[moves.length - 1]}` : "No moves yet";
+}
+
+async function loadHistoryView() {
+  const list = $("history-list");
+  if (!list) return;
+  list.innerHTML = "";
+  const loading = document.createElement("div");
+  loading.className = "history-empty";
+  loading.textContent = "Loading saved matches…";
+  list.appendChild(loading);
+  try {
+    const data = await api("/api/memory/search?limit=100");
+    historyMatches = data.matches || [];
+  } catch (err) {
+    list.innerHTML = "";
+    const fail = document.createElement("div");
+    fail.className = "history-empty";
+    fail.textContent = "Could not load match history: " + err.message;
+    list.appendChild(fail);
+    return;
+  }
+  renderHistoryRows();
+}
+
+function renderHistoryRows() {
+  const list = $("history-list");
+  if (!list) return;
+  list.innerHTML = "";
+  const rows = Array.isArray(historyMatches) ? historyMatches : [];
+  if (!rows.length) {
+    const empty = document.createElement("div");
+    empty.className = "history-empty";
+    empty.textContent = "No saved matches yet — finish a game to see it here.";
+    list.appendChild(empty);
+    return;
+  }
+  const head = document.createElement("div");
+  head.className = "history-header";
+  head.innerHTML = "<div>Date</div><div>Players</div><div>Result</div><div>Duration</div><div></div>";
+  list.appendChild(head);
+  for (const rec of rows) {
+    const row = document.createElement("div");
+    row.className = "history-row";
+    const date = document.createElement("div");
+    date.className = "history-date";
+    date.textContent = fmtDate(rec.finished_at || rec.saved_at);
+    const players = document.createElement("div");
+    players.className = "history-players";
+    players.textContent = `${playerLabelFor(rec, "white")} vs ${playerLabelFor(rec, "black")}`;
+    const result = document.createElement("div");
+    result.className = "history-result";
+    const res = rec.result || {};
+    result.textContent = res.text || res.result_text || "—";
+    const meta = document.createElement("div");
+    meta.className = "history-meta";
+    const duration = rec.duration_s !== undefined && rec.duration_s !== null ? fmtDuration(rec.duration_s) : "—";
+    const mistakes = Array.isArray(rec.key_mistakes) ? rec.key_mistakes.length : (rec.mistake_count || 0);
+    meta.textContent = `${duration} · ${mistakes} mistake${mistakes === 1 ? "" : "s"}`;
+    const actions = document.createElement("div");
+    const view = document.createElement("button");
+    view.type = "button";
+    view.className = "btn btn-ghost btn-sm";
+    view.textContent = "View";
+    const id = String(rec.id || rec.match_id || "");
+    view.addEventListener("click", () => openHistoryDetail(id));
+    actions.appendChild(view);
+    row.append(date, players, result, meta, actions);
+    list.appendChild(row);
+  }
+}
+
+async function openHistoryDetail(id) {
+  if (!id) return;
+  const detail = $("history-detail");
+  const list = $("history-list");
+  if (!detail) return;
+  detail.hidden = false;
+  if (list) list.hidden = true;
+  detail.innerHTML = "";
+  const loading = document.createElement("div");
+  loading.className = "history-empty";
+  loading.textContent = "Loading match record…";
+  detail.appendChild(loading);
+  try {
+    const data = await api(`/api/memory/${encodeURIComponent(id)}`);
+    historySelected = data.match || null;
+  } catch (err) {
+    detail.innerHTML = "";
+    const fail = document.createElement("div");
+    fail.className = "history-empty";
+    fail.textContent = "Could not load match: " + err.message;
+    detail.appendChild(fail);
+    return;
+  }
+  renderHistoryDetail();
+}
+
+function closeHistoryDetail() {
+  const detail = $("history-detail");
+  const list = $("history-list");
+  if (detail) {
+    detail.hidden = true;
+    detail.innerHTML = "";
+  }
+  if (list) list.hidden = false;
+  historySelected = null;
+  historyBoard = null;
+}
+
+function copyTextToClipboard(text, okMessage) {
+  const value = String(text || "");
+  if (!value) return;
+  const done = () => toast(okMessage || "Copied to clipboard.", "ok");
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(value).then(done).catch(() => fallbackCopy(value, done));
+  } else {
+    fallbackCopy(value, done);
+  }
+}
+
+function fallbackCopy(value, done) {
+  const ta = document.createElement("textarea");
+  ta.value = value;
+  ta.style.position = "fixed";
+  ta.style.opacity = "0";
+  document.body.appendChild(ta);
+  ta.select();
+  try {
+    document.execCommand("copy");
+    done();
+  } catch {
+    toast("Copy failed — select and copy manually.", "error");
+  }
+  ta.remove();
+}
+
+function downloadJsonRecord(rec, id) {
+  const blob = new Blob([JSON.stringify(rec, null, 2)], { type: "application/json" });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = `chess_arena_${id || "match"}.json`;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function renderHistoryDetail() {
+  const detail = $("history-detail");
+  const rec = historySelected;
+  if (!detail || !rec) return;
+  detail.innerHTML = "";
+  const id = String(rec.id || rec.match_id || "");
+  const res = rec.result || {};
+  const head = document.createElement("div");
+  head.className = "history-detail-head";
+  const back = document.createElement("button");
+  back.type = "button";
+  back.className = "btn btn-ghost btn-sm";
+  back.textContent = "← Back to history";
+  back.addEventListener("click", () => {
+    closeHistoryDetail();
+    if (historyMatches === null) loadHistoryView();
+    else renderHistoryRows();
+  });
+  const titleWrap = document.createElement("div");
+  const h = document.createElement("h3");
+  h.textContent = `${playerLabelFor(rec, "white")} vs ${playerLabelFor(rec, "black")}`;
+  const sub = document.createElement("div");
+  sub.className = "history-detail-sub";
+  const duration = rec.duration_s !== undefined && rec.duration_s !== null ? fmtDuration(rec.duration_s) : "—";
+  sub.textContent = `${fmtDate(rec.finished_at || rec.saved_at)} · ${res.text || res.result_text || "—"} · ${duration}`;
+  titleWrap.append(h, sub);
+  const actions = document.createElement("div");
+  actions.className = "history-detail-actions";
+  const copyPgn = document.createElement("button");
+  copyPgn.type = "button";
+  copyPgn.className = "btn btn-ghost btn-sm";
+  copyPgn.textContent = "Copy PGN";
+  copyPgn.addEventListener("click", () => copyTextToClipboard(rec.pgn || "", "PGN copied to clipboard."));
+  const dlJson = document.createElement("button");
+  dlJson.type = "button";
+  dlJson.className = "btn btn-ghost btn-sm";
+  dlJson.textContent = "Download JSON";
+  dlJson.addEventListener("click", () => downloadJsonRecord(rec, id));
+  actions.append(copyPgn, dlJson);
+  head.append(back, titleWrap, actions);
+  detail.appendChild(head);
+
+  const layout = document.createElement("div");
+  layout.className = "history-detail-grid";
+  const boardCol = document.createElement("div");
+  boardCol.className = "history-board-col";
+  const boardHead = document.createElement("div");
+  boardHead.className = "memory-section-title";
+  boardHead.textContent = "Final position";
+  const shell = document.createElement("div");
+  shell.className = "board-shell";
+  const boardEl = document.createElement("div");
+  boardEl.className = "board";
+  boardEl.setAttribute("aria-label", "Final board position (read-only)");
+  shell.appendChild(boardEl);
+  boardCol.append(boardHead, shell);
+  if (rec.final_fen) {
+    historyBoard = new Board(boardEl, {});
+    historyBoard.setState({
+      fen: rec.final_fen,
+      legal_moves: [],
+      turn: res.winner === "black" ? "white" : "black",
+      history: [],
+      mode: "review",
+      state: "finished",
+      human_side: null,
+      in_check: false,
+    });
+  } else {
+    boardEl.classList.add("history-board-empty");
+    boardEl.textContent = "Final position not saved for this match.";
+  }
+  layout.appendChild(boardCol);
+
+  const info = document.createElement("div");
+  info.className = "history-info";
+  const metaFacts = [];
+  if (res.reason) metaFacts.push(`Reason: ${String(res.reason).replace(/_/g, " ")}`);
+  if (rec.time_control) metaFacts.push(`Time control: ${typeof rec.time_control === "string" ? rec.time_control : JSON.stringify(rec.time_control)}`);
+  if (rec.undo_count) metaFacts.push(`Human undos: ${rec.undo_count}`);
+  const mistakes = rec.key_mistakes || [];
+  if (mistakes.length) {
+    info.appendChild(memEl("div", "memory-section-title", "Recorded mistakes / incidents"));
+    const ul = document.createElement("ul");
+    ul.className = "memory-list-plain";
+    for (const m of mistakes) {
+      const li = document.createElement("li");
+      li.textContent = `${cap(m.player || "")} · ${String(m.kind || "event").replace(/_/g, " ")}: ${m.note || ""}`;
+      ul.appendChild(li);
+    }
+    info.appendChild(ul);
+  } else {
+    info.appendChild(memEl("div", "memory-facts", "No recorded mistakes or incidents."));
+  }
+  if (metaFacts.length) info.appendChild(memEl("div", "memory-facts", metaFacts.join(" · ")));
+
+  const movesTitle = memEl("div", "memory-section-title", "Moves");
+  info.appendChild(movesTitle);
+  const moves = Array.isArray(rec.moves) && rec.moves.length
+    ? rec.moves.join(" ")
+    : (Array.isArray(rec.moves_detail) ? rec.moves_detail.map((m) => m.san || m.uci || "").join(" ") : "");
+  info.appendChild(memEl("pre", "memory-moves", moves || "No moves recorded."));
+
+  const comments = rec.comments || [];
+  info.appendChild(memEl("div", "memory-section-title", "Comment timeline"));
+  if (!comments.length) {
+    info.appendChild(memEl("div", "memory-empty small", "No table-talk comments in this match."));
+  } else {
+    const tl = memEl("div", "memory-comments history-timeline");
+    for (const c of comments) {
+      const line = memEl("div", "memory-comment");
+      const author = memEl("strong", "history-comment-author", `${cap(c.author || c.side || c.sender || "player")}: `);
+      line.append(author, document.createTextNode(c.text || ""));
+      tl.appendChild(line);
+    }
+    info.appendChild(tl);
+  }
+  layout.appendChild(info);
+  detail.appendChild(layout);
+
+  const reviewsTitle = memEl("div", "memory-section-title", "Final reviews");
+  detail.appendChild(reviewsTitle);
+  const reviews = rec.reviews || [];
+  if (!reviews.length) {
+    detail.appendChild(memEl("div", "memory-empty small", "No final reviews saved for this match."));
+  } else {
+    const grid = memEl("div", "history-reviews");
+    for (const side of ["white", "black"]) {
+      const r = reviews.find((x) => (x.side || x.author) === side);
+      if (!r) continue;
+      const box = memEl("div", "memory-review");
+      box.appendChild(memEl("div", "mr-author", `${cap(side)} · ${r.model || playerLabelFor(rec, side)} — final review`));
+      box.appendChild(memEl("div", "mr-text", r.text || `Review unavailable: ${r.error || "provider error"}`));
+      grid.appendChild(box);
+    }
+    for (const r of reviews) {
+      const side = r.side || r.author;
+      if (side === "white" || side === "black") continue;
+      const box = memEl("div", "memory-review");
+      box.appendChild(memEl("div", "mr-author", `${cap(side || "AI")} — final review`));
+      box.appendChild(memEl("div", "mr-text", r.text || `Review unavailable: ${r.error || "provider error"}`));
+      grid.appendChild(box);
+    }
+    detail.appendChild(grid);
+  }
+  if (rec.pgn) {
+    detail.appendChild(memEl("div", "memory-section-title", "PGN"));
+    detail.appendChild(memEl("pre", "memory-pgn", rec.pgn));
+  }
 }
 
 function renderStatusPanel() {
@@ -1749,7 +2600,9 @@ function memEl(tag, cls, text) {
 }
 
 async function openMemoryModal() {
-  openModal("memory-modal");
+  navigateWork("ai-memory");
+  const modal = $("memory-modal");
+  if (modal) modal.hidden = false;
   $("memory-status").textContent = "Loading match history…";
   await refreshMemoryList();
 }
@@ -2114,6 +2967,7 @@ function renderGamePanels() {
   renderContextInspector();
   updateChatCounter();
   renderTabs();
+  updateNavStatus();
 }
 
 function setState(newState) {
@@ -2137,7 +2991,13 @@ function setState(newState) {
   } else if (state.activity && (!currentActivity || (state.activity.updated_at || 0) >= (currentActivity.updated_at || 0))) {
     currentActivity = state.activity;
   }
-  showGameView();
+  if (currentWorkPage === null || currentWorkPage === "new-match") showWorkPage("arena");
+  else if (currentWorkPage === "arena") {
+    const mon = $("arena-monitor");
+    if (mon && mon.hidden) showWorkPage("arena");
+    const ae = $("arena-empty");
+    if (ae) ae.hidden = true;
+  }
   updateClockBaseFromState();
   if (board) board.setState(state);
   renderGamePanels();
@@ -2190,12 +3050,7 @@ function choosePromotion(piece) {
 
 // ------------------------------------------------------------------ modals
 function openSettingsModal() {
-  if (!state) return;
-  const c = state.clock || {};
-  settingsClock.setFromLimits(c.total_limit, c.move_limit, c.mode || 1);
-  writeOptionsTo("settings", state.options || localOptions);
-  $("settings-error").textContent = "";
-  openModal("settings-modal");
+  navigateWork("settings");
 }
 
 async function applyClockSettings() {
@@ -2430,7 +3285,7 @@ function handleMessage(msg) {
     state.status_text = msg.status_text;
     state.warnings = msg.warnings || [];
     state.error_state = msg.error_state;
-    if (!$("game-view").hidden) {
+    if (currentWorkPage === "arena") {
       $("status-text").textContent = state.status_text || "";
       updateThinkingBox();
       renderClocksInterpolated();
@@ -2654,6 +3509,7 @@ function bindGameButtons() {
 async function init() {
   board = new Board($("board"), { onMove: handleBoardMove });
   bindGameButtons();
+  bindWorkShell();
   settingsClock = makeClockControls({
     container: $("settings-clock-modes"),
     radioName: "s-clock-mode",
@@ -2674,16 +3530,24 @@ async function init() {
   initSwapModal();
   localTimer = setInterval(renderClocksInterpolated, 100);
   connectWS();
+  const rawHash = (location.hash || "").replace(/^#\/?/, "").trim();
+  const hasHash = WORK_PAGE_NAMES.includes(rawHash);
   try {
     const data = await api("/api/game/state");
     if (data && data.state && data.state.state !== "idle") {
       setState(data.state);
     } else {
-      showSetup();
+      state = null;
+      clockBase = null;
     }
   } catch {
-    showSetup();
+    state = null;
+    clockBase = null;
   }
+  if (hasHash) navigateWork(rawHash, { fromHash: true });
+  else if (state && state.state && state.state !== "idle") navigateWork("arena", { fromHash: true });
+  else navigateWork("new-match", { fromHash: true });
+  updateSidebarMatchCount();
 }
 
 window.addEventListener("DOMContentLoaded", init);

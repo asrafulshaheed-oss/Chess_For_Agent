@@ -33,7 +33,9 @@ from .base import (
     GenerationRequest,
     ModelInfo,
     ProviderError,
+    api_error_from_body,
     error_from_status,
+    make_connection_checks,
     wrap_transport_error,
 )
 from .openai_compat import OpenAICompatProvider
@@ -265,9 +267,10 @@ class ColabProvider(OpenAICompatProvider):
         if use_cache and self._props_cache is not None and time.monotonic() - self._props_cache_at < 30:
             return self._props_cache
         url = f"{self.root_url}/props"
+        client = self._make_isolated_client()
         try:
             resp = await asyncio.wait_for(
-                self._get_client().get(url, headers=self._auth_headers()),
+                client.get(url, headers=self._auth_headers()),
                 timeout=self.config.header_timeout,
             )
         except asyncio.TimeoutError:
@@ -278,6 +281,8 @@ class ColabProvider(OpenAICompatProvider):
             )
         except Exception as exc:  # noqa: BLE001
             raise wrap_transport_error(exc)
+        finally:
+            await self._close_client(client)
         if resp.status_code >= 400:
             raise error_from_status(resp.status_code, resp.text[:2000], resp.headers)
         try:
@@ -298,13 +303,16 @@ class ColabProvider(OpenAICompatProvider):
         if not self.base_url:
             return None
         url = f"{self.base_url}/models"
+        client = self._make_isolated_client()
         try:
             resp = await asyncio.wait_for(
-                self._get_client().get(url, headers=self._auth_headers()),
+                client.get(url, headers=self._auth_headers()),
                 timeout=self.config.header_timeout,
             )
         except Exception:  # noqa: BLE001
             return None
+        finally:
+            await self._close_client(client)
         if resp.status_code >= 400:
             return None
         try:
@@ -449,11 +457,37 @@ class ColabProvider(OpenAICompatProvider):
                 pass
         return await super().generate(req)
 
-    async def test_connection(self) -> ConnectionResult:
+    async def test_connection(
+        self,
+        *,
+        verify_inference: bool = False,
+        inference_stream: bool = True,
+        inference_timeout: float = 30.0,
+    ) -> ConnectionResult:
         t0 = time.perf_counter()
-        details: dict[str, Any] = {"provider": "colab", "base_url": self.root_url or "(not configured)"}
+        details: dict[str, Any] = {
+            "provider": "colab",
+            "base_url": self.root_url or "(not configured)",
+            "idle_connection_eviction_seconds": 30.0,
+        }
         if not self.root_url:
-            return ConnectionResult(ok=False, message="Paste the Colab / Cloudflare tunnel URL first.", details=details)
+            checks = make_connection_checks(
+                endpoint="failed", details={"endpoint": "Paste the Colab / Cloudflare tunnel URL first."}
+            )
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=False, unavailable=True
+            )
+            return ConnectionResult(
+                ok=False,
+                message="Paste the Colab / Cloudflare tunnel URL first.",
+                verified_layers=[],
+                details={**details, "checks": checks, "statuses": statuses},
+                connection_ok=False,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
+            )
         verified: list[str] = []
         try:
             props, models_body, err = await self._probe()
@@ -483,6 +517,19 @@ class ColabProvider(OpenAICompatProvider):
                 ids = {m.id for m in models}
                 model_found = self.config.model in ids or self.config.model == detected_name
                 if not model_found:
+                    checks = make_connection_checks(
+                        endpoint="verified",
+                        auth="verified",
+                        model="failed",
+                        details={
+                            "endpoint": self.root_url,
+                            "auth": "Tunnel reachable (API key optional)",
+                            "model": f"{self.config.model!r} not served (detected: {detected_name or 'unknown'})",
+                        },
+                    )
+                    statuses, conn_health, inf_health = self._finish_connection_result(
+                        checks=checks, connection_ok=False, unavailable=False
+                    )
                     return ConnectionResult(
                         ok=False,
                         message=(
@@ -493,18 +540,69 @@ class ColabProvider(OpenAICompatProvider):
                         models=models,
                         model_found=False,
                         verified_layers=verified,
-                        details={**details, "detected_model": detected_name, "props_sources": facts.get("sources")},
+                        details={
+                            **details,
+                            "detected_model": detected_name,
+                            "props_sources": facts.get("sources"),
+                            "checks": checks,
+                            "statuses": statuses,
+                            "connection_health": conn_health,
+                            "inference_health": inf_health,
+                        },
+                        connection_ok=True,
+                        statuses=statuses,
+                        checks=checks,
+                        connection_health=conn_health,
+                        inference_health=inf_health,
                     )
                 verified.append("selected model present")
-            caps = await self.detect_capabilities(self.config.model or detected_name or "")
+            target_model = self.config.model or detected_name or ""
+            caps = await self.detect_capabilities(target_model)
             details["detected_model"] = detected_name
             details["context_window"] = facts.get("context_window")
             details["props_sources"] = facts.get("sources")
             msg = f"Colab tunnel connected: model {detected_name or self.config.model or 'unknown'}"
             if props is None:
                 msg += " (no /props metadata — reasoning detection limited)"
+            msg += ". Connection verified (reachability/auth/model list); inference not tested."
+            checks = make_connection_checks(
+                endpoint="verified",
+                auth="verified",
+                model="verified",
+                details={
+                    "endpoint": self.root_url,
+                    "auth": "Tunnel reachable (API key optional)" if not self.config.api_key else "Bearer key supplied",
+                    "model": target_model or f"{len(models)} available",
+                },
+            )
+            inference: dict[str, Any] | None = None
+            overall_ok = True
+            if verify_inference:
+                inference = await self._run_inference_probe(
+                    model=target_model, stream=inference_stream, timeout=inference_timeout
+                )
+                if inference.get("ok"):
+                    verified.append("inference verified")
+                    if inference.get("streaming"):
+                        verified.append("streaming verified")
+                else:
+                    overall_ok = False
+                    verified.append("inference failed")
+                    msg = (
+                        f"Colab tunnel connection verified, but the real inference test failed: "
+                        f"{inference.get('error') or 'unknown error'}"
+                    )
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=True, unavailable=False, inference=inference
+            )
+            details.update({
+                "checks": checks,
+                "statuses": statuses,
+                "connection_health": conn_health,
+                "inference_health": inf_health,
+            })
             return ConnectionResult(
-                ok=True,
+                ok=overall_ok,
                 message=msg,
                 latency_ms=latency,
                 models=models,
@@ -512,15 +610,44 @@ class ColabProvider(OpenAICompatProvider):
                 model_found=model_found,
                 verified_layers=verified,
                 details=details,
+                connection_ok=True,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )
         except ProviderError as exc:
             latency = (time.perf_counter() - t0) * 1000.0
+            endpoint_status = "failed" if exc.category in ("connection", "config") else "verified"
             if exc.category not in ("connection", "config"):
                 verified.append("tunnel reachable")
+            checks = make_connection_checks(
+                endpoint=endpoint_status,
+                auth="failed" if exc.category == "auth" else ("not_tested" if endpoint_status == "failed" else "verified"),
+                model="failed" if exc.category in ("not_found", "bad_request") else "not_tested",
+                details={"endpoint": self.root_url, "endpoint_error": exc.message},
+            )
+            unavailable = endpoint_status == "failed" or exc.category == "auth"
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=False, unavailable=unavailable
+            )
             return ConnectionResult(
                 ok=False,
                 message=exc.message,
                 latency_ms=latency,
                 verified_layers=verified,
-                details={**details, "error_category": exc.category, "status_code": exc.status_code},
+                details={
+                    **details,
+                    "error_category": exc.category,
+                    "status_code": exc.status_code,
+                    "checks": checks,
+                    "statuses": statuses,
+                    "connection_health": conn_health,
+                    "inference_health": inf_health,
+                },
+                connection_ok=False,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )

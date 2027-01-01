@@ -313,38 +313,67 @@ async def test_reasoning_only_stream_counts_as_progress():
     await prov.close()
 
 
-async def test_first_token_watchdog_times_out_with_keepalives():
+async def test_keepalives_count_as_liveness_before_first_token():
+    """`: OPENROUTER PROCESSING` style keepalives prove the stream is alive.
+
+    Per bugs22 Part A.3.4 they must refresh the watchdog instead of being
+    treated as a stalled stream; real output may arrive much later.
+    """
     def handler(request):
         if request.method == "GET":
             return httpx.Response(200, json=TOKENHARBOR_MODELS)
-        chunks = [(0.04, b": keepalive\n\n")] * 20
+        chunks = [
+            *[(0.04, b": OPENROUTER PROCESSING\n\n")] * 14,
+            (0.0, b'data: {"choices":[{"delta":{"content":"{\\"move\\":"}}]}\n\n'),
+            (0.0, b'data: {"choices":[{"delta":{"content":"\\"e2e4\\"}"},"finish_reason":"stop"}]}\n\n'),
+        ]
         return httpx.Response(200, stream=SlowStream(chunks), headers={"content-type": "text/event-stream"})
 
     prov = make_provider("tokenharbor", handler, model="model-a")
     prov.config.first_token_timeout = 0.15
     prov.config.idle_timeout = 0.15
-    with pytest.raises(ProviderError) as exc:
-        await asyncio.wait_for(prov.generate(req("model-a")), timeout=2.0)
-    assert exc.value.category == "timeout" and exc.value.retryable is True
+    result = await asyncio.wait_for(prov.generate(req("model-a")), timeout=2.0)
+    assert result.text == '{"move":"e2e4"}'
     await prov.close()
 
 
-async def test_idle_watchdog_times_out_after_partial_output():
+async def test_keepalives_count_as_liveness_after_partial_output():
     def handler(request):
         if request.method == "GET":
             return httpx.Response(200, json=TOKENHARBOR_MODELS)
         chunks = [
             (0.0, b'data: {"choices":[{"delta":{"content":"{\\"move\\":"}}]}\n\n'),
-            *[(0.04, b": keepalive\n\n")] * 20,
+            *[(0.04, b": keepalive\n\n")] * 14,
+            (0.0, b'data: {"choices":[{"delta":{"content":"\\"e2e4\\"}"},"finish_reason":"stop"}]}\n\n'),
         ]
         return httpx.Response(200, stream=SlowStream(chunks), headers={"content-type": "text/event-stream"})
 
     prov = make_provider("tokenharbor", handler, model="model-a")
     prov.config.first_token_timeout = 1.0
     prov.config.idle_timeout = 0.15
+    result = await asyncio.wait_for(prov.generate(req("model-a")), timeout=2.0)
+    assert result.text == '{"move":"e2e4"}'
+    await prov.close()
+
+
+async def test_idle_watchdog_times_out_after_partial_output_without_keepalives():
+    def handler(request):
+        if request.method == "GET":
+            return httpx.Response(200, json=TOKENHARBOR_MODELS)
+        # One content chunk, then complete silence longer than idle_timeout.
+        chunks = [
+            (0.0, b'data: {"choices":[{"delta":{"content":"{\\"move\\":"}}]}\n\n'),
+            (0.6, b'data: {"choices":[{"delta":{"content":"\\"e2e4\\"}"},"finish_reason":"stop"}]}\n\n'),
+        ]
+        return httpx.Response(200, stream=SlowStream(chunks), headers={"content-type": "text/event-stream"})
+
+    prov = make_provider("tokenharbor", handler, model="model-a")
+    prov.config.first_token_timeout = 1.0
+    prov.config.idle_timeout = 0.15
+    prov.config.max_attempts = 1
     with pytest.raises(ProviderError) as exc:
         await asyncio.wait_for(prov.generate(req("model-a")), timeout=2.0)
-    assert exc.value.category == "timeout"
+    assert exc.value.category == "timeout" and exc.value.retryable is True
     await prov.close()
 
 

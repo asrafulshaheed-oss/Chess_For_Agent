@@ -3,7 +3,8 @@
 Uses ``/api/tags`` for discovery, ``/api/show`` for capability detection
 (``thinking`` capability and chat template tiers) and ``/api/chat`` with
 NDJSON streaming for generation.  Reasoning effort maps to Ollama's ``think``
-parameter (false / "low" / "medium" / "high").
+parameter (false / "low" / "medium" / "high").  Uses per-call isolated HTTP
+clients and whole-request transient retries (bugs22 Part A).
 """
 from __future__ import annotations
 
@@ -28,7 +29,9 @@ from .base import (
     ModelInfo,
     ProviderConfig,
     ProviderError,
+    api_error_from_body,
     error_from_status,
+    make_connection_checks,
     wrap_transport_error,
 )
 from .colab import levels_from_template, off_in_template
@@ -65,21 +68,27 @@ class OllamaProvider(BaseProvider):
     # ---------------------------------------------------------------- models
     async def list_models(self) -> list[ModelInfo]:
         url = f"{self.root_url}/api/tags"
+        client = self._make_isolated_client()
         try:
             resp = await asyncio.wait_for(
-                self._get_client().get(url, headers=self._headers()),
+                client.get(url, headers=self._headers()),
                 timeout=self.config.header_timeout,
             )
         except asyncio.TimeoutError:
             raise ProviderError(f"Timed out waiting for Ollama at {self.root_url}", category="timeout", retryable=True)
         except Exception as exc:  # noqa: BLE001
             raise wrap_transport_error(exc)
+        finally:
+            await self._close_client(client)
         if resp.status_code >= 400:
             raise error_from_status(resp.status_code, resp.text[:2000], resp.headers)
         try:
             data = resp.json()
         except (ValueError, json.JSONDecodeError):
             raise ProviderError("Ollama returned non-JSON from /api/tags", category="bad_response", retryable=False)
+        err = api_error_from_body(data, http_status=resp.status_code, headers=resp.headers)
+        if err is not None:
+            raise err
         raw_models = data.get("models") if isinstance(data, dict) else None
         if not isinstance(raw_models, list):
             raise ProviderError("Unexpected /api/tags response from Ollama", category="bad_response", retryable=False)
@@ -103,21 +112,27 @@ class OllamaProvider(BaseProvider):
         if model in self._show_cache:
             return self._show_cache[model]
         url = f"{self.root_url}/api/show"
+        client = self._make_isolated_client()
         try:
             resp = await asyncio.wait_for(
-                self._get_client().post(url, json={"model": model}, headers=self._headers()),
+                client.post(url, json={"model": model}, headers=self._headers()),
                 timeout=self.config.header_timeout,
             )
         except asyncio.TimeoutError:
             raise ProviderError(f"Timed out waiting for Ollama /api/show for {model}", category="timeout", retryable=True)
         except Exception as exc:  # noqa: BLE001
             raise wrap_transport_error(exc)
+        finally:
+            await self._close_client(client)
         if resp.status_code >= 400:
             raise error_from_status(resp.status_code, resp.text[:2000], resp.headers)
         try:
             data = resp.json()
         except (ValueError, json.JSONDecodeError):
             raise ProviderError("Ollama returned non-JSON from /api/show", category="bad_response", retryable=False)
+        err = api_error_from_body(data, http_status=resp.status_code, headers=resp.headers)
+        if err is not None:
+            raise err
         if not isinstance(data, dict):
             data = {}
         self._show_cache[model] = data
@@ -215,26 +230,25 @@ class OllamaProvider(BaseProvider):
         if options:
             payload["options"] = options
 
-        if req.timeout is not None:
-            try:
-                return await asyncio.wait_for(
-                    self._generate_inner(req, payload, t0),
-                    timeout=max(0.05, float(req.timeout)),
-                )
-            except asyncio.TimeoutError:
-                raise ProviderError(
-                    f"Generation exceeded the allowed time ({req.timeout:.1f}s)",
-                    category="timeout",
-                    retryable=True,
-                )
-        return await self._generate_inner(req, payload, t0)
+        async def attempt(
+            client: Any, attempt_no: int, telemetry: dict[str, Any]
+        ) -> GenerationResult:
+            return await self._generate_attempt(client, req, payload, t0, telemetry)
 
-    async def _generate_inner(self, req: GenerationRequest, payload: dict[str, Any], t0: float) -> GenerationResult:
+        return await self._run_with_transient_retries(req, attempt, t0=t0)
+
+    async def _generate_attempt(
+        self,
+        client: Any,
+        req: GenerationRequest,
+        payload: dict[str, Any],
+        t0: float,
+        telemetry: dict[str, Any],
+    ) -> GenerationResult:
         url = f"{self.root_url}/api/chat"
         headers = {"Content-Type": "application/json", **self._headers()}
         if not payload.get("stream"):
-            return await self._generate_nonstream(url, payload, headers, t0, req)
-        client = self._get_client()
+            return await self._generate_nonstream(client, url, payload, headers, t0, req, telemetry)
         request = client.build_request("POST", url, json=payload, headers=headers)
         try:
             resp = await asyncio.wait_for(client.send(request, stream=True), timeout=self.config.header_timeout)
@@ -247,6 +261,7 @@ class OllamaProvider(BaseProvider):
         started = loop()
         got_progress = False
         last_progress = started
+        last_activity = started
         ttft_ms: float | None = None
         parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -257,13 +272,15 @@ class OllamaProvider(BaseProvider):
         chunks = 0
 
         def note_progress(is_content: bool) -> None:
-            nonlocal got_progress, last_progress, ttft_ms
+            nonlocal got_progress, last_progress, last_activity, ttft_ms
             if not got_progress:
                 got_progress = True
                 ttft_ms = (time.perf_counter() - t0) * 1000.0
             last_progress = loop()
+            last_activity = last_progress
 
         try:
+            telemetry["http_status"] = resp.status_code
             if resp.status_code >= 400:
                 body = (await resp.aread())[:2000].decode("utf-8", errors="replace")
                 raise error_from_status(resp.status_code, body, resp.headers)
@@ -272,9 +289,9 @@ class OllamaProvider(BaseProvider):
             while not early_stop:
                 now = loop()
                 if not got_progress:
-                    remaining_wait = self.config.first_token_timeout - (now - started)
+                    remaining_wait = self.config.first_token_timeout - (now - last_activity)
                 else:
-                    remaining_wait = self.config.idle_timeout - (now - last_progress)
+                    remaining_wait = self.config.idle_timeout - (now - last_activity)
                 if remaining_wait <= 0:
                     raise ProviderError(
                         "Ollama stopped producing output (watchdog timeout)"
@@ -292,13 +309,24 @@ class OllamaProvider(BaseProvider):
                 stripped = (line or "").strip()
                 if not stripped:
                     continue
+                last_activity = loop()
                 try:
                     obj = json.loads(stripped)
                 except (ValueError, json.JSONDecodeError):
                     continue
                 if not isinstance(obj, dict):
                     continue
+                telemetry["chunks"] = int(telemetry.get("chunks") or 0) + 1
                 if obj.get("error"):
+                    err_obj = dict(obj)
+                    err = api_error_from_body(
+                        err_obj,
+                        http_status=resp.status_code,
+                        headers=resp.headers,
+                        default_retryable=True,
+                    )
+                    if err is not None:
+                        raise err
                     raise ProviderError(str(obj["error"]), category="provider_error", retryable=True)
                 if isinstance(obj.get("model"), str):
                     model_name = obj["model"]
@@ -319,6 +347,13 @@ class OllamaProvider(BaseProvider):
                         break
                 if obj.get("done"):
                     finish_reason = obj.get("done_reason") if isinstance(obj.get("done_reason"), str) else "stop"
+                    if finish_reason == "error":
+                        raise ProviderError(
+                            "Ollama ended the stream with done_reason='error'",
+                            category="stream_error",
+                            retryable=True,
+                            status_code=resp.status_code,
+                        )
                     prompt_tokens = _int_or_none(obj.get("prompt_eval_count"))
                     completion_tokens = _int_or_none(obj.get("eval_count"))
                     break
@@ -357,29 +392,39 @@ class OllamaProvider(BaseProvider):
 
     async def _generate_nonstream(
         self,
+        client: Any,
         url: str,
         payload: dict[str, Any],
         headers: dict[str, str],
         t0: float,
         req: GenerationRequest,
+        telemetry: dict[str, Any],
     ) -> GenerationResult:
         payload = {**payload, "stream": False}
-        timeout = self.config.first_token_timeout + self.config.idle_timeout
+        timeout = req.timeout
+        if timeout is None:
+            timeout = self.config.first_token_timeout + self.config.idle_timeout
         try:
             resp = await asyncio.wait_for(
-                self._get_client().post(url, json=payload, headers=headers),
-                timeout=timeout,
+                client.post(url, json=payload, headers=headers),
+                timeout=max(0.05, float(timeout)),
             )
         except asyncio.TimeoutError:
             raise ProviderError("Timed out waiting for Ollama response", category="timeout", retryable=True)
         except Exception as exc:  # noqa: BLE001
             raise wrap_transport_error(exc)
+        telemetry["http_status"] = resp.status_code
         if resp.status_code >= 400:
             raise error_from_status(resp.status_code, resp.text[:2000], resp.headers)
         try:
             data = resp.json()
         except (ValueError, json.JSONDecodeError):
             raise ProviderError("Ollama returned a non-JSON response", category="bad_response", retryable=False)
+        err = api_error_from_body(data, http_status=resp.status_code, headers=resp.headers)
+        if err is not None:
+            raise err
+        if isinstance(data, dict) and data.get("error"):
+            raise ProviderError(str(data["error"]), category="provider_error", retryable=True)
         msg = data.get("message") if isinstance(data, dict) and isinstance(data.get("message"), dict) else {}
         text = msg.get("content") if isinstance(msg.get("content"), str) else ""
         reasoning_text = msg.get("thinking") if isinstance(msg.get("thinking"), str) else ""
@@ -402,10 +447,20 @@ class OllamaProvider(BaseProvider):
         )
 
     # ------------------------------------------------------------- connection
-    async def test_connection(self) -> ConnectionResult:
+    async def test_connection(
+        self,
+        *,
+        verify_inference: bool = False,
+        inference_stream: bool = True,
+        inference_timeout: float = 30.0,
+    ) -> ConnectionResult:
         t0 = time.perf_counter()
         verified: list[str] = []
-        details = {"provider": "ollama", "base_url": self.root_url}
+        details: dict[str, Any] = {
+            "provider": "ollama",
+            "base_url": self.root_url,
+            "idle_connection_eviction_seconds": 30.0,
+        }
         try:
             models = await self.list_models()
             latency = (time.perf_counter() - t0) * 1000.0
@@ -415,6 +470,19 @@ class OllamaProvider(BaseProvider):
                 ids = [m.id for m in models]
                 model_found = self.config.model in ids or f"{self.config.model}:latest" in ids
                 if not model_found:
+                    checks = make_connection_checks(
+                        endpoint="verified",
+                        auth="verified",
+                        model="failed",
+                        details={
+                            "endpoint": self.root_url,
+                            "auth": "No API key required" if not self.config.api_key else "Bearer key accepted",
+                            "model": f"{self.config.model!r} not installed ({len(models)} available)",
+                        },
+                    )
+                    statuses, conn_health, inf_health = self._finish_connection_result(
+                        checks=checks, connection_ok=False, unavailable=False
+                    )
                     return ConnectionResult(
                         ok=False,
                         message=(
@@ -425,31 +493,107 @@ class OllamaProvider(BaseProvider):
                         models=models,
                         model_found=False,
                         verified_layers=verified,
-                        details=details,
+                        details={**details, "checks": checks, "statuses": statuses, "connection_health": conn_health, "inference_health": inf_health},
+                        connection_ok=True,
+                        statuses=statuses,
+                        checks=checks,
+                        connection_health=conn_health,
+                        inference_health=inf_health,
                     )
                 verified.append("selected model present")
             caps = await self.detect_capabilities(self.config.model) if self.config.model else None
+            msg = (
+                f"Ollama connected at {self.root_url}: {len(models)} model(s) available"
+                + (f", model {self.config.model!r} found." if self.config.model else ".")
+                + " Connection verified (reachability/auth/model list); inference not tested."
+            )
+            checks = make_connection_checks(
+                endpoint="verified",
+                auth="verified",
+                model="verified",
+                details={
+                    "endpoint": self.root_url,
+                    "auth": "No API key required" if not self.config.api_key else "Bearer key accepted",
+                    "model": self.config.model or f"{len(models)} available",
+                },
+            )
+            inference: dict[str, Any] | None = None
+            overall_ok = True
+            if verify_inference:
+                inference = await self._run_inference_probe(
+                    model=self.config.model or (models[0].id if models else ""),
+                    stream=inference_stream,
+                    timeout=inference_timeout,
+                )
+                if inference.get("ok"):
+                    verified.append("inference verified")
+                    if inference.get("streaming"):
+                        verified.append("streaming verified")
+                else:
+                    overall_ok = False
+                    verified.append("inference failed")
+                    msg = (
+                        f"Ollama connection verified at {self.root_url}, but the real inference test failed: "
+                        f"{inference.get('error') or 'unknown error'}"
+                    )
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=True, unavailable=False, inference=inference
+            )
+            details.update({
+                "checks": checks,
+                "statuses": statuses,
+                "connection_health": conn_health,
+                "inference_health": inf_health,
+            })
             return ConnectionResult(
-                ok=True,
-                message=f"Ollama connected at {self.root_url}: {len(models)} model(s) available"
-                + (f", model {self.config.model!r} ready." if self.config.model else "."),
+                ok=overall_ok,
+                message=msg,
                 latency_ms=latency,
                 models=models,
                 capabilities=caps,
                 model_found=model_found,
                 verified_layers=verified,
                 details=details,
+                connection_ok=True,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )
         except ProviderError as exc:
             latency = (time.perf_counter() - t0) * 1000.0
+            endpoint_status = "failed" if exc.category in ("connection", "config") else "verified"
             if exc.category not in ("connection", "config"):
                 verified.append("endpoint reachable")
+            checks = make_connection_checks(
+                endpoint=endpoint_status,
+                auth="failed" if exc.category == "auth" else ("not_tested" if endpoint_status == "failed" else "verified"),
+                model="failed" if exc.category in ("not_found", "bad_request") else "not_tested",
+                details={"endpoint": self.root_url, "endpoint_error": exc.message},
+            )
+            unavailable = endpoint_status == "failed" or exc.category == "auth"
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=False, unavailable=unavailable
+            )
             return ConnectionResult(
                 ok=False,
                 message=exc.message,
                 latency_ms=latency,
                 verified_layers=verified,
-                details={**details, "error_category": exc.category, "status_code": exc.status_code},
+                details={
+                    **details,
+                    "error_category": exc.category,
+                    "status_code": exc.status_code,
+                    "checks": checks,
+                    "statuses": statuses,
+                    "connection_health": conn_health,
+                    "inference_health": inf_health,
+                },
+                connection_ok=False,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )
 
 

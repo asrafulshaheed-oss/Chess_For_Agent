@@ -3,7 +3,8 @@
 Used for Token Harbor, OpenRouter and custom OpenAI-compatible endpoints
 (including LM Studio and llama-server via subclassing).  Supports streaming
 SSE, cancellation, layered watchdogs, capability detection from model
-metadata, and honest reasoning-effort mapping.
+metadata, honest reasoning-effort mapping, per-call isolated HTTP clients and
+whole-request transient retries (bugs22 Part A).
 """
 from __future__ import annotations
 
@@ -32,7 +33,9 @@ from .base import (
     ModelInfo,
     ProviderConfig,
     ProviderError,
+    api_error_from_body,
     error_from_status,
+    make_connection_checks,
     wrap_transport_error,
 )
 
@@ -113,7 +116,7 @@ class OpenAICompatProvider(BaseProvider):
         if not self.base_url:
             raise ProviderError("Base URL is not configured for this provider.", category="config", retryable=False)
         url = f"{self.base_url}/models"
-        client = self._get_client()
+        client = self._make_isolated_client()
         try:
             resp = await asyncio.wait_for(
                 client.get(url, headers=self._auth_headers()),
@@ -127,6 +130,8 @@ class OpenAICompatProvider(BaseProvider):
             )
         except Exception as exc:  # noqa: BLE001 - mapped to structured error
             raise wrap_transport_error(exc)
+        finally:
+            await self._close_client(client)
         if resp.status_code >= 400:
             raise error_from_status(resp.status_code, resp.text[:2000], resp.headers)
         try:
@@ -137,6 +142,9 @@ class OpenAICompatProvider(BaseProvider):
                 category="bad_response",
                 retryable=False,
             )
+        err = api_error_from_body(payload, http_status=resp.status_code, headers=resp.headers)
+        if err is not None:
+            raise err
         data: Any
         if isinstance(payload, dict):
             data = payload.get("data")
@@ -258,19 +266,13 @@ class OpenAICompatProvider(BaseProvider):
 
         stream_enabled = self.config.stream if req.stream is None else bool(req.stream)
         stream = bool(stream_enabled) and not req.extra.get("no_stream")
-        if req.timeout is not None:
-            try:
-                return await asyncio.wait_for(
-                    self._generate_inner(req, t0, reasoning_fields, stream),
-                    timeout=max(0.05, float(req.timeout)),
-                )
-            except asyncio.TimeoutError:
-                raise ProviderError(
-                    f"Generation exceeded the allowed time ({req.timeout:.1f}s)",
-                    category="timeout",
-                    retryable=True,
-                )
-        return await self._generate_inner(req, t0, reasoning_fields, stream)
+
+        async def attempt(
+            client: httpx.AsyncClient, attempt_no: int, telemetry: dict[str, Any]
+        ) -> GenerationResult:
+            return await self._generate_inner(client, req, reasoning_fields, stream, t0, telemetry)
+
+        return await self._run_with_transient_retries(req, attempt, t0=t0)
 
     def _build_payload(
         self,
@@ -306,10 +308,12 @@ class OpenAICompatProvider(BaseProvider):
 
     async def _generate_inner(
         self,
+        client: httpx.AsyncClient,
         req: GenerationRequest,
-        t0: float,
         reasoning_fields: dict[str, Any],
         stream: bool,
+        t0: float,
+        telemetry: dict[str, Any],
     ) -> GenerationResult:
         if not self.base_url:
             raise ProviderError("Base URL is not configured for this provider.", category="config", retryable=False)
@@ -318,7 +322,7 @@ class OpenAICompatProvider(BaseProvider):
         headers = {"Content-Type": "application/json", **self._auth_headers()}
         if stream:
             try:
-                return await self._generate_stream(url, payload, headers, req, t0)
+                return await self._generate_stream(client, url, payload, headers, req, t0, telemetry)
             except ProviderError as exc:
                 # Some OpenAI-compatible servers reject stream=true; retry once
                 # as a normal completion only for that explicit rejection.
@@ -328,19 +332,20 @@ class OpenAICompatProvider(BaseProvider):
                     and not req.extra.get("no_stream")
                 ):
                     payload["stream"] = False
-                    return await self._generate_nonstream(url, payload, headers, req, t0)
+                    return await self._generate_nonstream(client, url, payload, headers, req, t0, telemetry)
                 raise
-        return await self._generate_nonstream(url, payload, headers, req, t0)
+        return await self._generate_nonstream(client, url, payload, headers, req, t0, telemetry)
 
     async def _generate_nonstream(
         self,
+        client: httpx.AsyncClient,
         url: str,
         payload: dict[str, Any],
         headers: dict[str, str],
         req: GenerationRequest,
         t0: float,
+        telemetry: dict[str, Any],
     ) -> GenerationResult:
-        client = self._get_client()
         timeout = req.timeout
         if timeout is None:
             timeout = self.config.first_token_timeout + self.config.idle_timeout
@@ -353,6 +358,7 @@ class OpenAICompatProvider(BaseProvider):
             raise ProviderError("Timed out waiting for the model response", category="timeout", retryable=True)
         except Exception as exc:  # noqa: BLE001
             raise wrap_transport_error(exc)
+        telemetry["http_status"] = resp.status_code
         if resp.status_code >= 400:
             raise error_from_status(resp.status_code, resp.text[:2000], resp.headers)
         try:
@@ -363,10 +369,25 @@ class OpenAICompatProvider(BaseProvider):
                 category="bad_response",
                 retryable=False,
             )
+        err = api_error_from_body(data, http_status=resp.status_code, headers=resp.headers, default_retryable=True)
+        if err is not None:
+            raise err
         choices = data.get("choices") if isinstance(data, dict) else None
         if not isinstance(choices, list) or not choices:
-            raise ProviderError("Provider response contained no choices", category="empty_response", retryable=True)
+            raise ProviderError(
+                "Provider response contained no choices in response",
+                category="empty_response",
+                retryable=True,
+            )
         choice = choices[0] if isinstance(choices[0], dict) else {}
+        finish = choice.get("finish_reason")
+        if finish == "error":
+            raise ProviderError(
+                "Provider ended the completion with finish_reason='error'",
+                category="stream_error",
+                retryable=True,
+                status_code=resp.status_code,
+            )
         message = choice.get("message") if isinstance(choice.get("message"), dict) else {}
         text = _content_to_text(message.get("content"))
         reasoning_text = _content_to_text(
@@ -376,7 +397,6 @@ class OpenAICompatProvider(BaseProvider):
             req.emit_stream("reasoning", reasoning_text, nonstream=True)
         if text:
             req.emit_stream("content", text, nonstream=True)
-        finish = choice.get("finish_reason")
         usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
         latency = (time.perf_counter() - t0) * 1000.0
         if not text:
@@ -400,13 +420,14 @@ class OpenAICompatProvider(BaseProvider):
 
     async def _generate_stream(
         self,
+        client: httpx.AsyncClient,
         url: str,
         payload: dict[str, Any],
         headers: dict[str, str],
         req: GenerationRequest,
         t0: float,
+        telemetry: dict[str, Any],
     ) -> GenerationResult:
-        client = self._get_client()
         request = client.build_request("POST", url, json=payload, headers=headers)
         try:
             resp = await asyncio.wait_for(client.send(request, stream=True), timeout=self.config.header_timeout)
@@ -423,6 +444,7 @@ class OpenAICompatProvider(BaseProvider):
         started = loop()
         got_progress = False
         last_progress = started
+        last_activity = started
         ttft_ms: float | None = None
         content_parts: list[str] = []
         reasoning_parts: list[str] = []
@@ -435,13 +457,15 @@ class OpenAICompatProvider(BaseProvider):
         raw_json_parts: list[str] = []
 
         def note_progress(is_content: bool) -> None:
-            nonlocal got_progress, last_progress, ttft_ms
+            nonlocal got_progress, last_progress, last_activity, ttft_ms
             if not got_progress:
                 got_progress = True
                 ttft_ms = (time.perf_counter() - t0) * 1000.0
             last_progress = loop()
+            last_activity = last_progress
 
         try:
+            telemetry["http_status"] = resp.status_code
             if resp.status_code >= 400:
                 body_bytes = await resp.aread()
                 body = body_bytes[:2000].decode("utf-8", errors="replace")
@@ -451,10 +475,12 @@ class OpenAICompatProvider(BaseProvider):
             early_stop = False
             while not early_stop:
                 now = loop()
+                # Keep-alive comment lines count as liveness by refreshing
+                # ``last_activity``; the watchdog only fires after real silence.
                 if not got_progress:
-                    remaining_wait = self.config.first_token_timeout - (now - started)
+                    remaining_wait = self.config.first_token_timeout - (now - last_activity)
                 else:
-                    remaining_wait = self.config.idle_timeout - (now - last_progress)
+                    remaining_wait = self.config.idle_timeout - (now - last_activity)
                 if remaining_wait <= 0:
                     raise ProviderError(
                         "Model stopped producing output (watchdog timeout)"
@@ -478,6 +504,9 @@ class OpenAICompatProvider(BaseProvider):
                 stripped = line.strip()
                 if not stripped:
                     continue
+                # Any real line (including `: OPENROUTER PROCESSING` keepalives)
+                # proves the connection is alive.
+                last_activity = loop()
                 if stripped.startswith("data:"):
                     saw_sse = True
                     data_str = stripped[5:].strip()
@@ -492,6 +521,17 @@ class OpenAICompatProvider(BaseProvider):
                         continue
                     if not isinstance(obj, dict):
                         continue
+                    telemetry["chunks"] = int(telemetry.get("chunks") or 0) + 1
+                    # 200-with-error-body delivered as an SSE chunk is a
+                    # retryable API error, never a successful completion.
+                    err = api_error_from_body(
+                        obj,
+                        http_status=resp.status_code,
+                        headers=resp.headers,
+                        default_retryable=True,
+                    )
+                    if err is not None:
+                        raise err
                     if isinstance(obj.get("model"), str):
                         model_name = obj["model"]
                     usage = obj.get("usage")
@@ -503,6 +543,14 @@ class OpenAICompatProvider(BaseProvider):
                     if not isinstance(choices, list) or not choices:
                         continue
                     choice = choices[0] if isinstance(choices[0], dict) else {}
+                    fr = choice.get("finish_reason")
+                    if fr == "error":
+                        raise ProviderError(
+                            "Provider stream ended with finish_reason='error'",
+                            category="stream_error",
+                            retryable=True,
+                            status_code=resp.status_code,
+                        )
                     delta = choice.get("delta")
                     if not isinstance(delta, dict):
                         delta = choice.get("message") if isinstance(choice.get("message"), dict) else {}
@@ -525,13 +573,11 @@ class OpenAICompatProvider(BaseProvider):
                         if req.emit_stream("content", content_piece):
                             early_stop = True
                             break
-                    fr = choice.get("finish_reason")
                     if isinstance(fr, str) and fr:
                         finish_reason = fr
                         note_progress(False)
                 elif stripped.startswith(":") or stripped.startswith("event:") or stripped.startswith("id:"):
-                    # SSE comment/keepalive — deliberately does not reset the
-                    # progress watchdog.
+                    # SSE comment/keepalive — already refreshed last_activity.
                     continue
                 elif stripped.startswith("{"):
                     raw_json_parts.append(line)
@@ -544,8 +590,29 @@ class OpenAICompatProvider(BaseProvider):
                     data = json.loads("\n".join(raw_json_parts))
                 except (ValueError, json.JSONDecodeError):
                     raise ProviderError("Malformed JSON completion response", category="bad_response", retryable=False)
+                err = api_error_from_body(
+                    data,
+                    http_status=resp.status_code,
+                    headers=resp.headers,
+                    default_retryable=True,
+                )
+                if err is not None:
+                    raise err
                 choices = data.get("choices") if isinstance(data, dict) else None
+                if not isinstance(choices, list) or not choices:
+                    raise ProviderError(
+                        "Provider response contained no choices in response",
+                        category="empty_response",
+                        retryable=True,
+                    )
                 if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                    if choices[0].get("finish_reason") == "error":
+                        raise ProviderError(
+                            "Provider ended the completion with finish_reason='error'",
+                            category="stream_error",
+                            retryable=True,
+                            status_code=resp.status_code,
+                        )
                     message = choices[0].get("message") if isinstance(choices[0].get("message"), dict) else {}
                     text = _content_to_text(message.get("content"))
                     reasoning_text = _content_to_text(
@@ -584,6 +651,12 @@ class OpenAICompatProvider(BaseProvider):
 
         text = "".join(content_parts)
         latency = (time.perf_counter() - t0) * 1000.0
+        if finish_reason == "error":
+            raise ProviderError(
+                "Provider stream ended with finish_reason='error'",
+                category="stream_error",
+                retryable=True,
+            )
         if not text.strip():
             raise ProviderError(
                 f"Model returned an empty response (finish_reason={finish_reason!r})",
@@ -605,40 +678,73 @@ class OpenAICompatProvider(BaseProvider):
         )
 
     # ----------------------------------------------------------- connection
-    async def test_connection(self) -> ConnectionResult:
+    async def test_connection(
+        self,
+        *,
+        verify_inference: bool = False,
+        inference_stream: bool = True,
+        inference_timeout: float = 30.0,
+    ) -> ConnectionResult:
         t0 = time.perf_counter()
         verified: list[str] = []
         details: dict[str, Any] = {
             "provider": self.kind,
             "base_url": self.base_url or "(not configured)",
+            "idle_connection_eviction_seconds": 30.0,
         }
         if not self.base_url:
+            checks = make_connection_checks(endpoint="failed", details={"endpoint": "Base URL is not configured"})
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks, connection_ok=False, unavailable=True
+            )
             return ConnectionResult(
                 ok=False,
                 message="Base URL is required for this provider.",
                 verified_layers=[],
                 details=details,
+                connection_ok=False,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )
         try:
             models = await self.list_models()
             latency = (time.perf_counter() - t0) * 1000.0
             verified.append("endpoint reachable")
             verified.append("model list retrieved")
+            auth_status = "verified" if self.config.api_key else "verified"
+            auth_detail = "Bearer API key accepted" if self.config.api_key else "No API key required or sent"
             if self.config.api_key:
                 verified.append("authentication header sent")
             # Extra auth verification for OpenRouter (has a /key endpoint).
             if self.kind == "openrouter" and self.config.api_key:
                 ok_key, key_msg = await self._verify_openrouter_key()
                 if not ok_key:
+                    checks = make_connection_checks(
+                        endpoint="verified",
+                        auth="failed",
+                        model="not_tested",
+                        details={"auth": key_msg, "endpoint": self.base_url},
+                    )
+                    statuses, conn_health, inf_health = self._finish_connection_result(
+                        checks=checks, connection_ok=False, unavailable=True
+                    )
                     return ConnectionResult(
                         ok=False,
                         message=key_msg,
                         latency_ms=latency,
                         models=models,
                         verified_layers=verified,
-                        details=details,
+                        details={**details, "error_category": "auth"},
+                        connection_ok=False,
+                        statuses=statuses,
+                        checks=checks,
+                        connection_health=conn_health,
+                        inference_health=inf_health,
                     )
                 verified.append("API key verified")
+                details["openrouter_key_verified"] = True
             model_ids = [m.id for m in models]
             model_found: bool | None = None
             if self.config.model:
@@ -646,6 +752,19 @@ class OpenAICompatProvider(BaseProvider):
                 if model_found:
                     verified.append("selected model present")
                 else:
+                    checks = make_connection_checks(
+                        endpoint="verified",
+                        auth=auth_status,
+                        model="failed",
+                        details={
+                            "endpoint": self.base_url,
+                            "auth": auth_detail,
+                            "model": f"{self.config.model!r} not in model list ({len(models)} available)",
+                        },
+                    )
+                    statuses, conn_health, inf_health = self._finish_connection_result(
+                        checks=checks, connection_ok=False, unavailable=False
+                    )
                     return ConnectionResult(
                         ok=False,
                         message=(
@@ -657,15 +776,62 @@ class OpenAICompatProvider(BaseProvider):
                         model_found=False,
                         verified_layers=verified,
                         details=details,
+                        connection_ok=True,
+                        statuses=statuses,
+                        checks=checks,
+                        connection_health=conn_health,
+                        inference_health=inf_health,
                     )
             caps = await self.detect_capabilities(self.config.model) if self.config.model else None
             msg = f"Connected to {self.base_url}: {len(models)} model(s) available"
             if self.config.model:
-                msg += f", selected model {self.config.model!r} found."
+                msg += f", selected model {self.config.model!r} found"
+            msg += ". Connection verified (reachability/auth/model list); inference not tested."
             if not self.config.api_key and self.kind in ("tokenharbor", "openrouter"):
                 msg += " No API key configured — inference will likely fail."
+                auth_status = "failed" if not self.config.api_key else auth_status
+                auth_detail = "No API key configured for this hosted provider"
+            checks = make_connection_checks(
+                endpoint="verified",
+                auth=auth_status,
+                model="verified",
+                details={"endpoint": self.base_url, "auth": auth_detail, "model": self.config.model or f"{len(models)} available"},
+            )
+            inference: dict[str, Any] | None = None
+            connection_ok = True
+            overall_ok = True
+            if verify_inference:
+                inference = await self._run_inference_probe(
+                    model=self.config.model or (models[0].id if models else ""),
+                    stream=inference_stream,
+                    timeout=inference_timeout,
+                )
+                if inference.get("ok"):
+                    verified.append("inference verified")
+                    if inference.get("streaming"):
+                        verified.append("streaming verified")
+                else:
+                    verified.append("inference failed")
+                    overall_ok = False
+                    msg = (
+                        f"Connection verified to {self.base_url}, but the real inference test failed: "
+                        f"{inference.get('error') or 'unknown error'}"
+                    )
+                    details["inference_error"] = inference.get("error")
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks,
+                connection_ok=connection_ok,
+                unavailable=False,
+                inference=inference,
+            )
+            details.update({
+                "connection_health": conn_health,
+                "inference_health": inf_health,
+                "checks": checks,
+                "statuses": statuses,
+            })
             return ConnectionResult(
-                ok=True,
+                ok=overall_ok,
                 message=msg,
                 latency_ms=latency,
                 models=models,
@@ -673,30 +839,73 @@ class OpenAICompatProvider(BaseProvider):
                 model_found=model_found,
                 verified_layers=verified,
                 details=details,
+                connection_ok=connection_ok,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )
         except ProviderError as exc:
             latency = (time.perf_counter() - t0) * 1000.0
+            endpoint_status = "failed" if exc.category in ("connection", "config", "timeout") and not self._models_cache else "verified"
             if exc.category not in ("connection", "config"):
                 verified.append("endpoint reachable")
+                endpoint_status = "verified"
+            auth_status = "failed" if exc.category == "auth" else ("not_tested" if endpoint_status == "failed" else "verified")
+            model_status = "failed" if exc.category in ("not_found", "bad_request") else ("not_tested" if endpoint_status == "failed" else "verified")
+            checks = make_connection_checks(
+                endpoint=endpoint_status,
+                auth=auth_status,
+                model=model_status,
+                details={
+                    "endpoint": self.base_url,
+                    "auth": exc.message if auth_status == "failed" else "",
+                    "model": exc.message if model_status == "failed" else "",
+                },
+            )
+            unavailable = endpoint_status == "failed" or exc.category == "auth"
+            if exc.category not in ("connection", "config", "auth") and exc.retryable:
+                unavailable = False
+            statuses, conn_health, inf_health = self._finish_connection_result(
+                checks=checks,
+                connection_ok=False,
+                unavailable=unavailable,
+            )
             return ConnectionResult(
                 ok=False,
                 message=exc.message,
                 latency_ms=latency,
                 models=[],
                 verified_layers=verified,
-                details={**details, "error_category": exc.category, "status_code": exc.status_code},
+                details={
+                    **details,
+                    "error_category": exc.category,
+                    "status_code": exc.status_code,
+                    "checks": checks,
+                    "statuses": statuses,
+                    "connection_health": conn_health,
+                    "inference_health": inf_health,
+                },
+                connection_ok=False,
+                statuses=statuses,
+                checks=checks,
+                connection_health=conn_health,
+                inference_health=inf_health,
             )
 
     async def _verify_openrouter_key(self) -> tuple[bool, str]:
         url = f"{self.base_url}/key"
+        client = self._make_isolated_client()
         try:
             resp = await asyncio.wait_for(
-                self._get_client().get(url, headers=self._auth_headers()),
+                client.get(url, headers=self._auth_headers()),
                 timeout=self.config.header_timeout,
             )
         except Exception as exc:  # noqa: BLE001
             err = wrap_transport_error(exc)
             return False, f"Could not verify OpenRouter API key: {err.message}"
+        finally:
+            await self._close_client(client)
         if resp.status_code == 200:
             return True, ""
         err = error_from_status(resp.status_code, resp.text[:1000], resp.headers)
